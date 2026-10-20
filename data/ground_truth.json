@@ -8,7 +8,7 @@
   "count_tolerance": 2000,
   "counts": {
     "orders": 55666,
-    "order_items": 167147,
+    "order_items": 167318,
     "returns": 6436,
     "inventory_weekly": 12480,
     "customers": 610,

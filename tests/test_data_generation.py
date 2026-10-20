@@ -8,15 +8,18 @@ a fresh database in a temp directory — no pre-existing sales.db required.
 
 from __future__ import annotations
 
+import datetime
 import sqlite3
 import subprocess
 import sys
 
 from data.config import (
+    CAMPAIGN_NORTH_ID,
     CHURNED_CUSTOMER,
     DEFAULT_SEED,
     DEFECTIVE_PRODUCT,
     DEFECTIVE_REGION,
+    DEFECTIVE_RETURN_RATE,
     NUM_DUPLICATE_ORDERS,
     NUM_NULL_REGION_ORDERS,
     STOCKOUT_PRODUCT,
@@ -204,6 +207,63 @@ def test_d1_stockout_zero_weeks(db_conn, truth):
     assert n >= exp, f"Zero-stock weeks={n}, expected>={exp}"
 
 
+def test_d1_no_product_sales_during_stockout(db_conn):
+    """D1: P-17 has no North order-item rows during the stockout window."""
+    n = scalar(
+        db_conn,
+        """
+        SELECT COUNT(*)
+        FROM order_items i
+        JOIN orders o ON o.order_id = i.order_id
+        WHERE i.product_id = ? AND o.region_id = ?
+          AND o.order_date BETWEEN '2026-08-03' AND '2026-09-06'
+        """,
+        (STOCKOUT_PRODUCT, STOCKOUT_REGION),
+    )
+    assert n == 0
+
+
+def test_d2_campaign_discount_ends_and_north_volume_drops(db_conn):
+    """D2: C-03 discounts stop in Q3 and North order volume decreases."""
+    campaign = db_conn.execute(
+        "SELECT campaign_id, end_date, discount_pct FROM campaigns WHERE campaign_id = ?",
+        (CAMPAIGN_NORTH_ID,),
+    ).fetchone()
+    assert campaign == (CAMPAIGN_NORTH_ID, "2026-06-30", 12.0)
+
+    q2_discounted = scalar(
+        db_conn,
+        """
+        SELECT COUNT(*)
+        FROM order_items i
+        JOIN orders o ON o.order_id = i.order_id
+        WHERE o.region_id = 1 AND i.discount_pct = 12.0
+          AND o.order_date BETWEEN '2026-04-01' AND '2026-06-30'
+        """,
+    )
+    q3_discounted = scalar(
+        db_conn,
+        """
+        SELECT COUNT(*)
+        FROM order_items i
+        JOIN orders o ON o.order_id = i.order_id
+        WHERE o.region_id = 1 AND i.discount_pct = 12.0
+          AND o.order_date BETWEEN '2026-07-01' AND '2026-09-30'
+        """,
+    )
+    q2_orders = scalar(
+        db_conn,
+        "SELECT COUNT(*) FROM orders WHERE region_id = 1 AND order_date BETWEEN '2026-04-01' AND '2026-06-30'",
+    )
+    q3_orders = scalar(
+        db_conn,
+        "SELECT COUNT(*) FROM orders WHERE region_id = 1 AND order_date BETWEEN '2026-07-01' AND '2026-09-30'",
+    )
+    assert q2_discounted > 0
+    assert q3_discounted == 0
+    assert q3_orders < q2_orders * 0.98
+
+
 def test_d3_churned_customer_no_q3_orders(db_conn, truth):
     """T14: CU-B001 has zero orders in North Q3 2026."""
     n = scalar(
@@ -215,6 +275,26 @@ def test_d3_churned_customer_no_q3_orders(db_conn, truth):
         (CHURNED_CUSTOMER,),
     )
     assert n == truth["drivers"]["D3_churned_customer_q3_orders"], f"Churned customer has {n} orders in Q3 2026"
+
+
+def test_d3_churned_customer_orders_weekly_before_churn(db_conn):
+    """D3: CU-B001 has one order on each Tuesday in Q2 before churn."""
+    rows = db_conn.execute(
+        """
+        SELECT order_date
+        FROM orders
+        WHERE customer_id = ? AND order_date BETWEEN '2026-04-01' AND '2026-06-30'
+        ORDER BY order_date
+        """,
+        (CHURNED_CUSTOMER,),
+    ).fetchall()
+    actual_dates = {datetime.date.fromisoformat(row[0]) for row in rows}
+    expected_tuesdays = {
+        day
+        for day in (datetime.date(2026, 4, 1) + datetime.timedelta(days=offset) for offset in range(91))
+        if day.weekday() == 1
+    }
+    assert expected_tuesdays <= actual_dates
 
 
 def test_d4_defective_returns_present(db_conn, truth):
@@ -232,6 +312,34 @@ def test_d4_defective_returns_present(db_conn, truth):
     )
     min_exp = truth["drivers"]["D4_defective_returns_min"]
     assert n >= min_exp, f"Defective returns={n}, expected>={min_exp}"
+
+
+def test_d4_defective_return_rate(db_conn):
+    """D4: P-22 North return rate is close to the planted defective rate."""
+    returned = scalar(
+        db_conn,
+        """
+        SELECT COUNT(*)
+        FROM returns r
+        JOIN orders o ON o.order_id = r.order_id
+        WHERE r.product_id = ? AND o.region_id = ? AND o.status = 'completed'
+          AND o.order_date BETWEEN '2026-08-01' AND '2026-09-30'
+        """,
+        (DEFECTIVE_PRODUCT, DEFECTIVE_REGION),
+    )
+    eligible = scalar(
+        db_conn,
+        """
+        SELECT COUNT(*)
+        FROM order_items i
+        JOIN orders o ON o.order_id = i.order_id
+        WHERE i.product_id = ? AND o.region_id = ? AND o.status = 'completed'
+          AND o.order_date BETWEEN '2026-08-01' AND '2026-09-30'
+        """,
+        (DEFECTIVE_PRODUCT, DEFECTIVE_REGION),
+    )
+    rate = returned / eligible
+    assert abs(rate - DEFECTIVE_RETURN_RATE) <= 0.10, f"Return rate={rate:.3f}, expected≈{DEFECTIVE_RETURN_RATE:.3f}"
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +379,40 @@ def test_south_distractor_q3_dip(db_conn):
     q2 = south_net("2026-04-01", "2026-06-30")
     q3 = south_net("2026-07-01", "2026-09-30")
     assert q3 < q2, f"South Q3={q3:,.0f} not < South Q2={q2:,.0f}"
+
+
+def test_south_distractor_repeats_and_is_flat_year_over_year(db_conn):
+    """South has a Q3 dip in both years and comparable Q3 net revenue."""
+    q2_2025 = _net_revenue(db_conn, 2, "2025-04-01", "2025-06-30")
+    q3_2025 = _net_revenue(db_conn, 2, "2025-07-01", "2025-09-30")
+    q2_2026 = _net_revenue(db_conn, 2, "2026-04-01", "2026-06-30")
+    q3_2026 = _net_revenue(db_conn, 2, "2026-07-01", "2026-09-30")
+    assert q3_2025 < q2_2025
+    assert q3_2026 < q2_2026
+    assert within_pct(q3_2026, q3_2025, 10.0), f"South Q3 2026={q3_2026:,.0f}, 2025={q3_2025:,.0f}"
+
+
+def test_foreign_key_integrity(db_conn):
+    """All declared foreign-key relationships are valid."""
+    assert db_conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_order_totals_match_order_items(db_conn):
+    """Every order's gross and discount totals match its line items."""
+    mismatches = db_conn.execute(
+        """
+        SELECT o.order_id
+        FROM orders o
+        LEFT JOIN (
+            SELECT order_id, SUM(line_gross) AS gross, SUM(line_discount) AS discount
+            FROM order_items
+            GROUP BY order_id
+        ) i ON i.order_id = o.order_id
+        WHERE ABS(o.revenue - COALESCE(i.gross, 0.0)) > 0.01
+           OR ABS(o.discount_amount - COALESCE(i.discount, 0.0)) > 0.01
+        """
+    ).fetchall()
+    assert mismatches == []
 
 
 # ---------------------------------------------------------------------------

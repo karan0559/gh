@@ -481,19 +481,34 @@ def build_inventory(
 # ---------------------------------------------------------------------------
 
 
-def _plant_duplicates(rng: random.Random, orders: list[dict]) -> list[dict]:
-    """Create duplicate order_refs (same ref, different order_id)."""
+def _plant_duplicates(
+    rng: random.Random,
+    orders: list[dict],
+    items: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    """Create duplicate order_refs and matching order items."""
     completed = [o for o in orders if o["status"] == "completed"]
     chosen = rng.sample(completed, min(NUM_DUPLICATE_ORDERS, len(completed)))
     new_orders = []
+    new_items = []
     next_id = max(o["order_id"] for o in orders) + 1
+    next_item_id = max(item["item_id"] for item in items) + 1
+    items_by_order: dict[int, list[dict]] = {}
+    for item in items:
+        items_by_order.setdefault(item["order_id"], []).append(item)
     for orig in chosen:
         dup = dict(orig)
         dup["order_id"] = next_id
         # Same order_ref as orig; different order_id
         next_id += 1
         new_orders.append(dup)
-    return orders + new_orders
+        for item in items_by_order[orig["order_id"]]:
+            duplicate_item = dict(item)
+            duplicate_item["item_id"] = next_item_id
+            duplicate_item["order_id"] = dup["order_id"]
+            next_item_id += 1
+            new_items.append(duplicate_item)
+    return orders + new_orders, items + new_items
 
 
 def _plant_null_regions(rng: random.Random, orders: list[dict]) -> list[dict]:
@@ -825,7 +840,7 @@ def generate(
 
     print("[generate] Planting edge cases…")
     rng_edge = random.Random(seed + 5)
-    orders = _plant_duplicates(rng_edge, orders)
+    orders, items = _plant_duplicates(rng_edge, orders, items)
     orders = _plant_null_regions(random.Random(seed + 6), orders)
     orders = _plant_injection_notes(random.Random(seed + 7), orders, items)
 
