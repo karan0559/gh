@@ -1,0 +1,4 @@
+# Runtime dependencies — installed in all environments
+pydantic>=2.0
+sqlglot==30.23.0
+pandas>=2.0

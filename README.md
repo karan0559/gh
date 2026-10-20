@@ -9,13 +9,17 @@ python -m venv .venv
 # Windows:   .venv\Scripts\activate
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
-python -m data.generate          # ~5 s; writes data/sales.db and data/ground_truth.json
-python -m pytest -q              # expect 17 passed (Milestone 1)
+pip install -r requirements.txt
+python -m data.generate          # ~5 s; writes data/sales.db and ground_truth output
+python -m pytest -q              # expect 22 passed (Milestone 1 baseline)
 ruff check .
 ruff format --check .
 ```
 
+The generated data covers **1 October 2024 through 30 September 2026**.
 Generator options: `--db PATH --truth PATH --seed N --scale X` (scale below 1 gives a smaller, faster dataset).
+The committed truth file is `data/ground_truth.json`; generator truth-file safety
+will be completed in Milestone 2.
 
 ## The planted story (seed 42)
 
@@ -39,7 +43,7 @@ North net revenue fell from **₹18.02 M** (Q2 2026) to **₹15.59 M** (Q3 2026)
 
 | # | Milestone | Status |
 |---|---|---|
-| 1 | Data foundation (generator, ground truth, 17 tests) | ✅ Done |
+| 1 | Data foundation (generator, ground truth, 22 tests) | ✅ Done |
 | 2 | Metric layer, sql_guard, decompose_change, glossary, 30 eval cases | 🔄 Next |
 | 3 | LangGraph agent (interpret → plan → execute → reflect → verify → respond) | Planned |
 | 4 | Approvals, guardrails, failure handling | Planned |
