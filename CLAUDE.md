@@ -98,6 +98,8 @@ PII flags are configured in `data/config.py` (`PII_COLUMNS`) and stored in the
 generated database in `column_metadata`. There is no `discounts` table; discount
 data is represented by `campaigns.discount_pct`, `orders.discount_amount`,
 `order_items.discount_pct`, and `order_items.line_discount`.
+The read-only database helper's five-second timeout is for SQLite lock waits;
+query execution timeouts are enforced separately by `sql_guard`.
 
 ## 4. Data model and definitions
 

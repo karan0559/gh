@@ -23,6 +23,9 @@ The committed truth file is `data/ground_truth.json`. Generation does not overwr
 it unless `--write-truth` is passed explicitly. Use `--db` and `--truth` for
 disposable output paths.
 
+The database helper uses SQLite's five-second connection timeout for lock waits.
+Query execution timeouts are enforced separately by the Milestone 2 SQL guard.
+
 ## The planted story (seed 42)
 
 North net revenue fell from **₹18.02 M** (Q2 2026) to **₹15.59 M** (Q3 2026), a drop of **−13.51%**.
