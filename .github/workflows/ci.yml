@@ -34,10 +34,8 @@ jobs:
         run: ruff format --check .
 
       - name: Generate dataset (scale=1.0, seed=42)
-        # Builds data/sales.db for the pytest session fixture.
-        # Tests are also self-contained (build their own DB in tmp),
-        # but running generate here verifies the CLI itself works.
-        run: python -m data.generate
+        # Use disposable outputs so CI cannot modify committed truth.
+        run: python -m data.generate --db "$RUNNER_TEMP/sales.db" --truth "$RUNNER_TEMP/ground_truth.json"
 
       - name: pytest
         run: python -m pytest -q

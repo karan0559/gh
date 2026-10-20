@@ -79,7 +79,8 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
 pip install -r requirements.txt
-python -m data.generate        # writes data/sales.db and the requested truth output
+python -m data.generate        # writes data/sales.db; does not overwrite committed truth
+python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m pytest -q            # expect 22 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
@@ -90,7 +91,7 @@ Generator options: `--db PATH --truth PATH --seed N --scale X` (scale below 1 gi
 
 - `data/config.py`: dates (1 Oct 2024 to 30 Sep 2026), regions, channels, daily order volumes, seasonality, B2B customers, product catalogue rules, campaigns, the four planted drivers, edge-case counts, injection note texts, and the source PII column list. Change the world here, not in the generator.
 - `data/schema.sql`: tables and indexes (see section 4).
-- `data/generate.py`: builds products, customers, orders, items, returns and weekly inventory with separate RNG streams per component (seed, seed+1, seed+2, seed+3) so changing one part does not reshuffle the others. It plants the drivers and edge cases, inserts everything, fills `column_metadata`, and writes the requested truth output.
+- `data/generate.py`: builds products, customers, orders, items, returns and weekly inventory with separate RNG streams per component (seed, seed+1, seed+2, seed+3) so changing one part does not reshuffle the others. It plants the drivers and edge cases, inserts everything, fills `column_metadata`, and writes truth output only when explicitly requested by the CLI or by a caller using the generator API.
 - `tests/test_data_generation.py`: checks structure and integrity, the headline drop, each planted driver, the South distractor, each edge case, and determinism for the same seed.
 
 PII flags are configured in `data/config.py` (`PII_COLUMNS`) and stored in the

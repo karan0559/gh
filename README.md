@@ -10,7 +10,8 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
 pip install -r requirements.txt
-python -m data.generate          # ~5 s; writes data/sales.db and ground_truth output
+python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
+python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m pytest -q              # expect 22 passed (Milestone 1 baseline)
 ruff check .
 ruff format --check .
@@ -18,8 +19,9 @@ ruff format --check .
 
 The generated data covers **1 October 2024 through 30 September 2026**.
 Generator options: `--db PATH --truth PATH --seed N --scale X` (scale below 1 gives a smaller, faster dataset).
-The committed truth file is `data/ground_truth.json`; generator truth-file safety
-will be completed in Milestone 2.
+The committed truth file is `data/ground_truth.json`. Generation does not overwrite
+it unless `--write-truth` is passed explicitly. Use `--db` and `--truth` for
+disposable output paths.
 
 ## The planted story (seed 42)
 

@@ -5,6 +5,7 @@ Usage:
     python -m data.generate                          # default: seed=42, scale=1.0
     python -m data.generate --seed 7 --scale 0.25   # smaller, faster dataset
     python -m data.generate --db custom.db --truth custom_truth.json
+    python -m data.generate --write-truth           # explicitly update the default truth file
 
 Separate RNG streams per component (seed, seed+1, seed+2, seed+3) so
 changing one part does not reshuffle the others.
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from data.config import (
+    CAMPAIGN_NORTH_ID,
     CAMPAIGNS,
     CATEGORIES,
     CATEGORY_MARGIN,
@@ -713,12 +715,9 @@ def _compute_ground_truth(conn: sqlite3.Connection) -> dict:
         (DEFECTIVE_PRODUCT, DEFECTIVE_REGION, "2026-08-01", "2026-09-30"),
     )
 
-    # Duplicates
-    dup_orders = scalar(
-        "SELECT COUNT(*) FROM orders "
-        "WHERE order_ref IN ("
-        "SELECT order_ref FROM orders GROUP BY order_ref HAVING COUNT(*) > 1)"
-    )
+    # Duplicates — count distinct order_refs that appear more than once.
+    # NUM_DUPLICATE_ORDERS=60 extra rows were planted → 60 distinct refs, each appearing twice.
+    dup_ref_count = scalar("SELECT COUNT(*) FROM (SELECT order_ref FROM orders GROUP BY order_ref HAVING COUNT(*) > 1)")
 
     # NULL region orders
     null_region_orders = scalar("SELECT COUNT(*) FROM orders WHERE region_id IS NULL")
@@ -732,14 +731,55 @@ def _compute_ground_truth(conn: sqlite3.Connection) -> dict:
         "north_q2_2026_net_revenue": round(north_q2, 2),
         "north_q3_2026_net_revenue": round(north_q3, 2),
         "north_drop_pct": round(drop_pct, 4),
+        "tolerance_pct": 2.0,  # tests assert within this % of the revenue figures
+        "count_tolerance": 2000,  # tests assert counts within this many rows
         "counts": counts,
         "drivers": {
             "D1_stockout_zero_weeks": stockout_zero_weeks,
             "D3_churned_customer_q3_orders": churned_q3_orders,
             "D4_defective_returns": defective_returns,
+            "D4_defective_returns_min": 20,  # minimum expected (test threshold)
         },
+        "planted_drivers": [
+            {
+                "id": "D1",
+                "type": "stockout",
+                "product": STOCKOUT_PRODUCT,
+                "region": "North",
+                "start_date": STOCKOUT_START.isoformat(),
+                "end_date": STOCKOUT_END.isoformat(),
+                "evidence": "inventory_weekly.stock_on_hand = 0 for 5 weeks; no P-17 lines in North in that window",
+            },
+            {
+                "id": "D2",
+                "type": "campaign_end",
+                "campaign": CAMPAIGN_NORTH_ID,
+                "region": "North",
+                "discount_pct": 12.0,
+                "end_date": CHURN_DATE.isoformat(),
+                "evidence": "campaigns.end_date = 2026-06-30 for C-03; discounts absent in Q3 2026",
+            },
+            {
+                "id": "D3",
+                "type": "customer_churn",
+                "customer": CHURNED_CUSTOMER,
+                "region": "North",
+                "churn_after": CHURN_DATE.isoformat(),
+                "evidence": "weekly Tuesday B2B orders until 2026-06-30, none after",
+            },
+            {
+                "id": "D4",
+                "type": "returns_spike",
+                "product": DEFECTIVE_PRODUCT,
+                "region": "North",
+                "start_date": DEFECTIVE_START.isoformat(),
+                "end_date": DEFECTIVE_END.isoformat(),
+                "return_rate": DEFECTIVE_RETURN_RATE,
+                "evidence": "returns.reason = 'defective_batch'; ~35% return rate on P-22 North Aug-Sep 2026",
+            },
+        ],
         "edge_cases": {
-            "duplicate_order_refs": dup_orders,
+            "duplicate_ref_count": dup_ref_count,  # distinct order_refs with > 1 row; should == NUM_DUPLICATE_ORDERS
             "null_region_orders": null_region_orders,
             "injection_note_orders": injection_orders,
         },
@@ -756,8 +796,9 @@ def generate(
     truth_path: Path = TRUTH_PATH,
     seed: int = DEFAULT_SEED,
     scale: float = DEFAULT_SCALE,
+    write_truth: bool = True,
 ) -> dict:
-    """Build the synthetic database and write ground_truth.json."""
+    """Build the synthetic database and optionally write its ground truth."""
 
     # Four separate RNG streams
     rng_products = random.Random(seed)
@@ -857,8 +898,12 @@ def generate(
     conn.close()
 
     truth_path = Path(truth_path)
-    truth_path.write_text(json.dumps(truth, indent=2), encoding="utf-8")
-    print(f"[generate] Done. DB: {db_path}  Truth: {truth_path}")
+    if write_truth:
+        truth_path.write_text(json.dumps(truth, indent=2), encoding="utf-8")
+        truth_message = f"Truth: {truth_path}"
+    else:
+        truth_message = "Truth file unchanged (pass --write-truth to update it)"
+    print(f"[generate] Done. DB: {db_path}  {truth_message}")
     print(f"  North Q2 2026 net revenue: INR {truth['north_q2_2026_net_revenue']:,.0f}")
     print(f"  North Q3 2026 net revenue: INR {truth['north_q3_2026_net_revenue']:,.0f}")
     print(f"  Drop: {truth['north_drop_pct']:.2f}%")
@@ -878,5 +923,16 @@ if __name__ == "__main__":
     parser.add_argument("--truth", type=Path, default=TRUTH_PATH, help="Output JSON truth path")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="RNG seed")
     parser.add_argument("--scale", type=float, default=DEFAULT_SCALE, help="Scale factor (<1 = smaller)")
+    parser.add_argument(
+        "--write-truth",
+        action="store_true",
+        help="Write the computed ground truth to --truth (disabled by default)",
+    )
     args = parser.parse_args()
-    generate(db_path=args.db, truth_path=args.truth, seed=args.seed, scale=args.scale)
+    generate(
+        db_path=args.db,
+        truth_path=args.truth,
+        seed=args.seed,
+        scale=args.scale,
+        write_truth=args.write_truth,
+    )
