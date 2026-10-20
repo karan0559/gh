@@ -1,0 +1,1 @@
+"""Deterministic InsightPilot tools."""
