@@ -199,41 +199,10 @@ PII_COLUMNS: dict[str, list[str]] = {
 }
 
 # ---------------------------------------------------------------------------
-# Ground-truth headline numbers (seed 42, scale 1.0)
-# These are what the tests assert; change only if you change the generator.
+# Generator defaults
 # ---------------------------------------------------------------------------
-GT_NORTH_Q2_2026_NET_REVENUE: float = 197_253_705  # ~INR 197.25 M (seed 42)
-GT_NORTH_Q3_2026_NET_REVENUE: float = 176_900_409  # ~INR 176.90 M (seed 42)
-GT_NORTH_DROP_PCT: float = -10.32  # percent (seed 42)
-
-# Tolerance for test assertions (±2%)
-GT_TOLERANCE_PCT: float = 2.0
-
-# Expected dataset sizes (seed 42, scale 1.0) – tested with ± 2000 tolerance
-GT_NUM_ORDERS: int = 55_666
-GT_NUM_ORDER_ITEMS: int = 167_147
-GT_NUM_RETURNS: int = 6_436
-GT_NUM_INVENTORY_ROWS: int = 12_480
-GT_NUM_CUSTOMERS: int = 610
-GT_NUM_PRODUCTS: int = 30
-GT_NUM_CAMPAIGNS: int = 4
-GT_NUM_REGIONS: int = 4
-
-# Tolerance on row counts
-GT_COUNT_TOLERANCE: int = 2000
-
-# D1 stockout: expected zero-stock weeks in North for P-17
-GT_STOCKOUT_ZERO_WEEKS: int = 5
-
-# D3: CU-B001 order count in North Q3 2026 must be 0
-GT_CHURNED_CUSTOMER_Q3_ORDERS: int = 0
-
-# D4: defective-batch return count in North Aug-Sep 2026
-GT_DEFECTIVE_RETURNS_MIN: int = 20
-
-# Distractor: South Q3 2025 and Q3 2026 should each be below South Q2 of same year
-# (captured in tests as a relative comparison)
-
-# Seed used for the shipped dataset
+# All ground-truth numbers (revenue, counts, driver stats) live in
+# data/ground_truth.json — regenerate with `python -m data.generate`.
+# Tests load expected values from that file; nothing is hard-coded here.
 DEFAULT_SEED: int = 42
 DEFAULT_SCALE: float = 1.0
