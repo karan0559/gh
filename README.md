@@ -57,7 +57,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Data foundation (generator, ground truth, tests) | ✅ Done |
-| M2 | Safe repo and true data, plus a Render deploy test | 🔄 In progress |
+| M2 | Safe repo and true data, plus a Render deploy test | ✅ Done |
 | M3 | Tools and knowledge | Next |
 | M4 | Agent MVP | Planned |
 | M5 | Approval, verifier, failure handling | Planned |

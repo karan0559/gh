@@ -255,7 +255,7 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Data foundation (generator, ground truth, tests) | **Done** |
-| M2 | Safe repo and true data, plus a Render deploy test | **In progress** |
+| M2 | Safe repo and true data, plus a Render deploy test | **Done** |
 | M3 | Tools and knowledge | **Next** |
 | M4 | Agent MVP | Planned |
 | M5 | Approval, verifier, failure handling | Planned |
