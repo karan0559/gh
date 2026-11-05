@@ -12,7 +12,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 346 passed
+python -m pytest -q              # expect 531 passed
 ruff check .
 ruff format --check .
 ```
@@ -48,6 +48,29 @@ python -m data.generate --write-truth
 python -m data.estimate_drivers --write
 ```
 
+## Ask the agent
+
+```bash
+python -m agent.run --no-llm "Why did North net revenue drop in Q3 2026?"   # fixed plan, no LLM or key needed
+python -m agent.run "Why did North net revenue drop in Q3 2026?"            # uses the LLM set in .env
+python -m agent.run --check-llm                                             # checks the key and model names
+python -m eval.m4_acceptance                                                # the M4 acceptance check, real LLM only
+```
+
+To use an LLM, copy `.env.example` to `.env` and add a free key. `.env` is ignored by git. Each run prints a validated JSON answer and saves its trace and tool results under `runs/`. LLM replies are cached in `.llm_cache/`, so repeating a prompt spends no quota.
+
+| Step | What it does | Who decides |
+|------|--------------|-------------|
+| Interpret | Reads dates, IDs and filters by regex, then classifies the intent | Regex for facts, LLM for intent |
+| Retrieve | Looks up the metric's definition and, for root-cause questions, the analysis playbook | Code |
+| Plan and reflect | Chooses the next tools, up to 5 a turn, after reading the results so far | LLM, with limits of 6 turns and 15 tool calls enforced in code |
+| Execute | Runs the tools with typed errors, and skips identical repeats | Code |
+| Draft | Writes the answer, citing an evidence ID for each claim | LLM |
+| Verify | Checks every number, date and citation against the cited results, and retries once | Code |
+| Respond | Validates the final JSON, and flags `needs_human_review` if verification still fails | Code |
+
+If the LLM fails at any step, the run continues on a fixed plan that follows the playbook. Which products and customers it investigates comes only from earlier tool results, and a test checks that it contains no planted ID.
+
 ## The planted story (seed 42)
 
 North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 2026), a drop of **−31.62%**. Year on year, North's Q3 fell **−10.73%**, while peers moved between −4.33% and +4.17%.
@@ -74,6 +97,12 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Recent return rates are incomplete.** Returns are attributed to the order date, and return dates are capped at the end of the data, so the latest orders have had less time to be returned.
 - **The glossary finds words, not meaning.** A synonym that no document contains will not match.
 - **NovaRetail's policies and some definitions are invented for this project.** That covers the data-sharing rules, the churn rule, and the choices that AOV uses net revenue and return rate counts order lines. None of them comes from Incedo.
+- **The verifier proves a number exists, not that the sentence is right.** It ignores sign, so "fell 5%" passes against a rise of 5%, and it cannot judge a claim of cause. It also reads 2000 to 2099 as years, so a count in that range written without a comma goes unchecked.
+- **Stock data has noise.** Stock is a random walk that does not depend on sales, so many products read zero stock in a week while still selling. The agent counts a stockout only if sales also stopped. This separates the planted stockout here, but real inventory data could behave differently.
+- **Seasonal and spike rules are simple thresholds.** "Seasonal" means the same direction last year and within 5% of last year's level. A returns spike means at least 10 returns and at least double the earlier period. These apply to the fixed plan only, and they are judgement calls, not statistics.
+- **The fixed plan looks only at top movers.** It checks the 8 largest product falls, the 5 largest refund effects and the 3 largest customer falls, so a cause outside those is missed.
+- **`confidence` is about understanding the question.** It comes from the interpret step and says nothing about whether the answer is correct. An LLM's own confidence is often poorly calibrated.
+- **Sharing is not built yet.** A request to send or schedule a report returns `not_supported`, and no tool can send anything. Approval arrives in M5.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 
@@ -86,7 +115,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | 1 | Data foundation (generator, ground truth, tests) | ✅ Done |
 | M2 | Safe repo and true data, plus a Render deploy test | ✅ Done |
 | M3 | Tools and knowledge | ✅ Done |
-| M4 | Agent MVP | Next |
+| M4 | Agent MVP | Code complete, real-LLM check pending |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package | Planned |

@@ -13,3 +13,6 @@ data/sales.db
 # ground_truth.json IS committed — it is the single source of truth for test expectations
 # regenerate with `python -m data.generate` and commit when the generator changes
 app.db
+# Saved runs and LLM replies. M6 commits a chosen subset for reproducible evaluation.
+.llm_cache/
+runs/

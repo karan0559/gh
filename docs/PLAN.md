@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2 and M3 are done. M4 is next and needs Karan's go-ahead.**
+**Status: approved by Karan on 5 Nov 2026. M2 and M3 are done. M4's code is complete, and it closes after a real-LLM run, which needs Karan's free key in `.env`.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -49,7 +49,7 @@ flowchart TD
     R --> P[Plan next step]
     P --> X[Execute tool: timeout and typed errors]
     X --> F{Reflect: goal met?}
-    F -->|no, under step limit| P
+    F -->|no, under step limit: next steps| X
     F -->|yes or limit reached| D[Draft answer with evidence IDs]
     D --> V{Verify: numbers and citations}
     V -->|fails once| D
@@ -146,6 +146,15 @@ No LLM is used in this milestone.
 - At least one saved trace shows a next step that depended on a previous result.
 
 **Risks:** LangGraph on Python 3.13 is unverified, so check first and pin the Docker image to whichever version works. The free LLM may also handle tool selection poorly, in which case the fixed-plan fallback carries the demo and that weakness gets documented.
+
+**Status, 5 Nov: code complete, not closed.** The three acceptance criteria need a real LLM, and no key exists yet, so they have not been met. Run `python -m eval.m4_acceptance` once `.env` has a key. What has been run so far is the fixed plan on real data, and a scripted LLM on every model-dependent path. A scripted LLM proves the graph handles what a model might return. It says nothing about how well a real model chooses tools.
+
+Decisions made during the build:
+- **One LLM call per loop, not two.** Reflect reads the results and also chooses the next steps, so the graph goes from reflect straight back to execute. It is still LLM reflection, so this is not cut 6. An 8K tokens-per-minute limit, if that is what applies, makes a separate plan call too costly. Reflect uses the main model for now, not the small one section 6 suggests, because it now writes tool arguments too. Review this after the first real run.
+- **Moved forward from M5:** the number, date and citation checks and the single regeneration, because criterion 2 cannot be measured without them. Mutation tests stay in M5.
+- **Moved forward from M5:** waiting on HTTP 429, because that limit would break ordinary runs. Backoff tuning stays in M5.
+- **A stockout needs sales to stop.** Testing found scattered zero-stock weeks where products kept selling, and these produced false stockout findings on South. The rule is now in the playbook, the prompt and the fixed plan. Generator stock is a random walk that does not depend on sales, which is a Known Limit.
+- **A partial glossary match is not a definition.** "Customer lifetime value" was being answered with the AOV document. It now says the glossary does not define the term, except for policy questions such as "Can I...".
 
 ### M5: Approval, verifier and failure handling (4 h)
 
@@ -275,10 +284,10 @@ This could block evaluation, so check it now rather than in M6.
 
 | Provider | What I found | Source quality |
 |---|---|---|
-| Groq | Llama 3.3 70B: about 30 requests/minute, 1,000 requests/day, 100K tokens/day. The 8B instant model: about 500K tokens/day. Other sources disagree | REPORTED. Groq's public page shows Developer plan limits and points free users to their console |
-| Google Gemini | Flash limits reported anywhere from 20 to 1,500 requests/day. Pro models reportedly left the free tier | REPORTED, conflicting. Google's page does not list numbers and points to AI Studio |
+| Groq, checked 5 Nov | `openai/gpt-oss-120b` and `openai/gpt-oss-20b` are production models: 30 requests/minute, 1,000 requests/day, 8K tokens/minute, 200K tokens/day. **Llama 3.3 70B and 3.1 8B are now tagged Enterprise, "Contact Sales", and are not in that table,** so the earlier plan to use Llama is out of date | Models VERIFIED on Groq's page. Limits read from Groq's rate-limit table, but the text we could read did not label the plan, so INFERENCE that they are the free ones. Confirm in your console |
+| Google Gemini | Flash limits reported anywhere from 20 to 1,500 requests/day. Pro models reportedly left the free tier. OpenAI-compatible endpoint exists; its page shows `gemini-3.8-flash` and does not document JSON object mode, so the code relies on the prompt and parser for Gemini | Limits REPORTED, conflicting. Endpoint VERIFIED on Google's page |
 
-**The arithmetic (INFERENCE, using my estimate of 10K to 15K tokens per agent run):** if 100K tokens a day is right, you get about 7 to 10 full runs a day on the larger model. That makes one run of 32 cases take 3 to 5 days, and every prompt bug costs more days.
+**The arithmetic (INFERENCE, using my estimate of 10K to 15K tokens per agent run, not yet measured):** at 200K tokens a day, you get about 13 to 20 full runs a day on the larger model, so one run of 32 cases takes about 2 to 3 days, and every prompt bug costs more. The tighter limit may be 8K tokens a minute: a root-cause run could need to wait for the next minute more than once, so expect these runs to take over a minute on the free tier. That would miss the 25 s p95 latency aim, and M6 should report it, not hide it.
 
 **Mitigations built into the plan:**
 - Use the smaller model for interpret and reflect.
@@ -295,25 +304,25 @@ This could block evaluation, so check it now rather than in M6.
 These are INFERENCE: likely questions, not Incedo's actual criteria. **Status** shows whether the answer is true today. Do not give a "planned" answer until that milestone is complete, and adjust it to what was really built.
 
 **Q1. Why an agent, not a dashboard or a single SQL query?**
-A dashboard answers questions someone anticipated. "Why did it drop?" requires choosing the next check based on the last result, knowing the official definitions, and getting approval before sharing. *Status: planned, M4.*
+A dashboard answers questions someone anticipated. "Why did it drop?" requires choosing the next check based on the last result, knowing the official definitions, and getting approval before sharing. *Status: the loop is built, and traces record which result each step used. Not yet proven with a real LLM. Approval is M5.*
 
 **Q2. How do you know the numbers are right?**
-The LLM never computes numbers, and each one comes from a deterministic tool call with an evidence ID. Expected values come from separate `reference_sql`, not the tool being tested. Net revenue is defined once, and it handles the trap that `orders.revenue` is actually gross. *Status: the definition and truth file exist (`data/ground_truth.json`); the rest is M3 and M5.*
+The LLM never computes numbers, and each one comes from a deterministic tool call with an evidence ID. Expected values come from separate `reference_sql`, not the tool being tested. Net revenue is defined once, and it handles the trap that `orders.revenue` is actually gross. *Status: true today for tool numbers, which M3 tests against raw SQL. M4 checks every number in a draft against its cited result. `reference_sql` cases are M6.*
 
 **Q3. What can your hallucination check not catch?**
-It proves a number exists in a tool result, not that the sentence interprets it correctly. "Stockout caused ₹X" could cite a real ₹X and still be wrong about the cause. Citation checks and cases with answer keys reduce this risk but do not remove it. An LLM judge would help, and I cut it for time. *Status: planned, M5. This limit is permanent unless a judge is added.*
+It proves a number exists in a tool result, not that the sentence interprets it correctly. "Stockout caused ₹X" could cite a real ₹X and still be wrong about the cause. Citation checks and cases with answer keys reduce this risk but do not remove it. An LLM judge would help, and I cut it for time. *Status: the check is built (`agent/verify.py`), and it also ignores sign. Mutation tests are M5. This limit is permanent unless a judge is added.*
 
 **Q4. Why keyword search rather than vector RAG?**
-Around ten documents with exact business terms do not need embeddings. FTS5 has no infrastructure or cost and is easy to inspect. What matters is that retrieval changes behaviour: the playbook shapes the plan and the sharing policy decides recipients. With thousands of messy documents, I would move to hybrid search. *Status: FTS5 confirmed available in `.venv`; the rest is M3.*
+Around ten documents with exact business terms do not need embeddings. FTS5 has no infrastructure or cost and is easy to inspect. What matters is that retrieval changes behaviour: the playbook shapes the plan and the sharing policy decides recipients. With thousands of messy documents, I would move to hybrid search. *Status: true today. The playbook and definitions reach the planner on every data question. The sharing policy joins in M5.*
 
 **Q5. How does approval work, and can it be bypassed?**
 The graph stops with `interrupt()`, saves state and shows an approval. Enforcement is in the tool layer, so without an approval record the tool refuses, whatever the model says. A test calls the tool directly to prove this. Idempotency keys prevent double sends. *Status: planned, M5.*
 
 **Q6. How do you keep text-to-SQL safe?**
-Layers: the DB opens with `mode=ro` and `query_only` (`tools/db.py:25-27`, tested in `tests/test_db.py`), then AST-level checks allow only one SELECT and allowlisted tables and columns, including PII hidden in `SELECT *` or CTEs, and then a row limit and timeout apply. I parse rather than use regex because regex is easy to get around. *Status: the DB layer exists; the guard is M3.*
+Layers: the DB opens with `mode=ro` and `query_only` (`tools/db.py:25-27`, tested in `tests/test_db.py`), then AST-level checks allow only one SELECT and allowlisted tables and columns, including PII hidden in `SELECT *` or CTEs, and then a row limit and timeout apply. I parse rather than use regex because regex is easy to get around. *Status: true today, with 73 attack queries in `tests/test_sql_guard.py`.*
 
 **Q7. What about prompt injection?**
-The data has five planted attacks in `orders.notes` (`data/config.py:186`), three of them in North Q3 2026, exactly where the main question looks. No tool can read that column. All tool output is treated as data, not instructions, and even a successful injection cannot send anything because of Q5. *Status: test data exists; the defences are M3 and M5.*
+The data has five planted attacks in `orders.notes` (`data/config.py:186`), three of them in North Q3 2026, exactly where the main question looks. No tool can read that column. All tool output is treated as data, not instructions, and even a successful injection cannot send anything because of Q5. *Status: "no tool can read that column" is true today and tested. The approval part (Q5) and input filtering are M5.*
 
 **Q8. What happens when things fail?**
 The LLM gets backoff and then a fallback provider. Tool errors go back to the planner as typed errors. Step limits stop runaway loops, and a circuit breaker stops repeated calls to a failing service. Empty results say "no data". If verification fails twice, the answer is flagged for a human. I measure this with 20% injected faults. *Status: planned, M5 and M6.*

@@ -45,7 +45,8 @@ It must also be a strong resume project for SDE-1 and ML/AI roles.
 
 `docs/PLAN.md` (approved 5 Nov 2026) is the current roadmap and overrides older scope in this file where they
 differ. `docs/AUDIT.md` explains why. Milestone 1 (data foundation) is complete. The data story was corrected in
-M2 of the new plan, so the drivers now match the data. The test count below is from that work.
+M2 of the new plan, so the drivers now match the data. M3 is done. M4's code is complete, but its acceptance
+criteria need a real LLM run (`python -m eval.m4_acceptance`), so M4 is not closed yet.
 
 ### Files that exist today
 
@@ -54,12 +55,25 @@ insightpilot/
 ├── README.md                      # setup, planted story, known limits, roadmap
 ├── CLAUDE.md                      # this file
 ├── pyproject.toml                 # pytest (pythonpath ".", testpaths "tests"), ruff (line-length 120, py310)
+├── requirements.txt               # pydantic, sqlglot, langgraph, httpx, python-dotenv
 ├── requirements-dev.txt           # pytest, ruff
-├── .env.example                   # placeholders only; Milestone 1 needs no secrets
-├── .gitignore                     # ignores .venv, caches, .env, data/sales.db (NOT ground_truth.json)
+├── .env.example                   # placeholders only: LLM keys and model names
+├── .gitignore                     # ignores .venv, caches, .env, data/sales.db, .llm_cache, runs (NOT ground_truth.json)
 ├── .github/workflows/ci.yml       # ruff check, ruff format --check, generate at scale=1.0, pytest
 ├── docs/                          # AUDIT.md (5 Nov findings), PLAN.md (current roadmap)
 ├── deploy/render_spike/           # throwaway M2 deploy test; M7 replaces it
+├── agent/
+│   ├── llm.py                     # provider interface, disk cache, fallback, retry on 429; keys never leave here
+│   ├── schemas.py                 # Pydantic shapes for LLM output and the final AgentResponse
+│   ├── entities.py                # regex pre-pass and period arithmetic; the LLM never supplies dates or IDs
+│   ├── registry.py                # the fixed tool list, execute_tool, compact digests for prompts
+│   ├── prompts.py                 # short prompts for interpret, plan and reflect, and draft
+│   ├── fallback.py                # no-LLM fixed plan and template answers; must hold no planted IDs (tested)
+│   ├── verify.py                  # numeric, date and citation checks on a draft
+│   ├── graph.py                   # the LangGraph flow; limits enforced in code; state stays plain JSON for M5
+│   └── run.py                     # CLI: python -m agent.run "question"
+├── eval/
+│   └── m4_acceptance.py           # real-LLM acceptance check; fails on purpose if the fixed plan answered
 ├── tools/
 │   ├── db.py                      # read-only SQLite helper, query timeout
 │   ├── errors.py, evidence.py     # typed tool errors, evidence IDs
@@ -82,7 +96,8 @@ insightpilot/
     ├── conftest.py                # session fixtures: db_conn (builds fresh DB in tmp), truth (loads ground_truth.json)
     ├── test_data_generation.py    # expectations loaded from ground_truth.json; includes driver materiality tests
     ├── test_db.py                 # read-only helper tests
-    └── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
+    ├── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
+    └── test_llm.py, test_entities.py, test_registry.py, test_verify.py, test_agent_graph.py, test_m4_acceptance.py
 ```
 
 Generated (gitignored, recreate any time): `data/sales.db` (~18 MB).
@@ -98,7 +113,7 @@ pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
-python -m pytest -q            # expect 346 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m pytest -q            # expect 531 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
@@ -269,7 +284,7 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | 1 | Data foundation (generator, ground truth, tests) | **Done** |
 | M2 | Safe repo and true data, plus a Render deploy test | **Done** |
 | M3 | Tools and knowledge | **Done** |
-| M4 | Agent MVP | **Next** |
+| M4 | Agent MVP | **Code complete; real-LLM acceptance check pending** |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package; submit by 28 Nov | Planned |
@@ -321,5 +336,5 @@ Baseline: a single LLM call given the schema and sample rows, with no tools, loo
 ## 11. Open items
 
 - The project is Project 7, per Karan's brief of 5 Nov 2026. Confirm that a sales-analytics agent on synthetic data is acceptable to Incedo (open questions are in `docs/PLAN.md` section 8).
-- Free LLM provider choice (Groq or another free tier) is decided in Milestone 3.
+- Free LLM provider: Groq first, Gemini as fallback. Model names live in `.env`, because Groq's list changes. Real limits are still to be read from Karan's console.
 - Other pre-joining items due the same day (certifications, books) compete for time, so protect the buffer in the final week.
