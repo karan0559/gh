@@ -1,0 +1,13 @@
+# Render Blueprint for the throwaway M2 deploy test (deploy/render_spike/). M7 replaces it.
+services:
+  - type: web
+    name: insightpilot-spike
+    runtime: docker
+    # Required: without this, Render creates a new web service on a paid plan.
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/render_spike/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    # Later milestones should not rebuild this test on every push.
+    autoDeployTrigger: "off"

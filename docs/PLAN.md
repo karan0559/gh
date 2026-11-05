@@ -13,13 +13,13 @@ Your 35 to 50 hours matches the calendar: 17 weekdays and 7 weekend days to 28 N
 | Window | Total capacity | Other commitments | Project |
 |---|---|---|---|
 | 5 to 13 Nov | 11 to 16.5 h | AWS exam prep comes first | **3 h** |
-| 14 to 28 Nov | 20 to 30 h | About 5 h for the Claude certification and books (my assumption; adjust it if wrong) | **15 to 25 h** |
-| **Total to 28 Nov** | | | **18 to 28 h** |
+| 14 to 28 Nov | 20 to 30 h | None counted. Karan asked to leave the Claude certification and books out of this budget | **20 to 30 h** |
+| **Total to 28 Nov** | | | **23 to 33 h** |
 | 29 Nov to 1 Dec | 4 to 6 h | | **Emergency buffer, not planned** |
 
-**The plan needs 25 h,** including 0.5 h added to M2 for the Render deploy test. That fits the upper part of your range but not the low end, so section 4 has a cut list and date gates.
+**The plan needs 25 h,** including 0.5 h added to M2 for the Render deploy test. That fits most of your range but not the very low end, so section 4 keeps its cut list and date gates.
 
-The 5 h figure above is still an assumption: the approval message left that number as a placeholder.
+The Claude certification and books still take real time before 1 Dec. Any hours they use after 13 Nov come out of the project's 20 to 30 h, so if they use more than a few, apply the cut list earlier.
 
 ## 2. Scope decisions (RECOMMENDATION)
 
@@ -106,7 +106,7 @@ Do one at a time, and stop and report after each.
 
 **Risk:** the magnitudes interact, so tuning could take more than one try. Timebox to two tuning passes, then report whatever criteria remain unmet.
 
-**Status, 5 Nov:** the data criteria pass at seed 42 and the deploy test passes locally. `master` is pushed to the private repo. Still open: confirming the GitHub Actions run is green, and the deploy test on a real Render account.
+**Status, 5 Nov:** the data criteria pass at seed 42 and the deploy test passes locally. `master` is pushed to the private repo, and GitHub Actions run #1 (`7680de1`) is green, per Karan's screenshot. Still open: the deploy test on a real Render account, using `render.yaml`.
 
 ### M3: Tools and knowledge (5.5 h)
 
