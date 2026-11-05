@@ -1,0 +1,215 @@
+"""Check a draft against the tool results: every number and date must be in the evidence, and every citation real.
+
+This proves a number exists in a cited result. It does not prove the sentence interprets the number correctly,
+and it ignores sign, so "fell 5%" passes against a rise of 5%. See "What can your hallucination check not catch?"
+in docs/PLAN.md. M5 adds the mutation tests and the injection and policy checks.
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from agent.registry import ToolCall
+from agent.schemas import Draft
+
+NUMERIC_TOLERANCE = 0.005
+SKIPPED_KEYS = frozenset({"sql", "query_executed", "params", "params_a", "params_b"})
+
+_MONTHS = {name: i for i, name in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_LONG_DATE = re.compile(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b")
+_NOT_A_QUANTITY = re.compile(
+    r"\bP-\d+\b|\bCU-[RB]\d+\b|\bC-\d+\b|\bQ[1-4]\b|\bFY\s*\d{2,4}\b|\b[a-z_]+#[0-9a-f]{8}\b|\bglossary:\w+\b"
+    r"|\b[A-Za-z]{3,9}\.?\s+20\d{2}\b|\b20\d{2}\b",
+    re.I,
+)
+_NUMBER = re.compile(
+    r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s*(%|percent\b|crores?\b|cr\b|lakhs?\b|lacs?\b|million\b|mn\b|m\b|thousand\b|k\b|"
+    r"billion\b|bn\b|b\b)?",
+    re.I,
+)
+_SCALES = {
+    "cr": 1e7,
+    "crore": 1e7,
+    "crores": 1e7,
+    "lakh": 1e5,
+    "lakhs": 1e5,
+    "lac": 1e5,
+    "lacs": 1e5,
+    "million": 1e6,
+    "mn": 1e6,
+    "m": 1e6,
+    "thousand": 1e3,
+    "k": 1e3,
+    "billion": 1e9,
+    "bn": 1e9,
+    "b": 1e9,
+}
+
+
+class Quantity(BaseModel):
+    raw: str
+    value: float
+    is_percent: bool
+
+
+class Problem(BaseModel):
+    location: str
+    kind: str = Field(description="number, date or citation")
+    text: str
+
+
+class Verification(BaseModel):
+    passed: bool
+    groundedness_score: float
+    checked: int
+    problems: list[Problem]
+
+
+def _dates_in(text: str) -> tuple[list[str], str]:
+    """Return the dates in the text as ISO strings, and the text with those dates removed."""
+    dates = _ISO_DATE.findall(text)
+    remaining = _ISO_DATE.sub(" ", text)
+
+    def replace(match: re.Match[str]) -> str:
+        month = _MONTHS.get(match[2][:3].lower())
+        if month is None:
+            return match[0]
+        try:
+            dates.append(datetime.date(int(match[3]), month, int(match[1])).isoformat())
+        except ValueError:
+            return match[0]
+        return " "
+
+    return dates, _LONG_DATE.sub(replace, remaining)
+
+
+def extract_quantities(text: str) -> list[Quantity]:
+    """Find the numbers a sentence states as facts. IDs, years, quarters and dates are not quantities."""
+    _, without_dates = _dates_in(text)
+    cleaned = _NOT_A_QUANTITY.sub(" ", without_dates)
+    quantities = []
+    for match in _NUMBER.finditer(cleaned):
+        unit = (match[2] or "").lower()
+        number = float(match[1].replace(",", ""))
+        is_percent = unit in ("%", "percent")
+        quantities.append(Quantity(raw=match[0].strip(), value=number * _SCALES.get(unit, 1.0), is_percent=is_percent))
+    return quantities
+
+
+def _walk(value: Any) -> Iterable[Any]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key not in SKIPPED_KEYS:
+                yield from _walk(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk(item)
+    else:
+        yield value
+
+
+def _document_numbers(result: dict[str, Any]) -> list[float]:
+    """Numbers inside a retrieved document are evidence too, for example a policy's limit."""
+    return [
+        quantity.value for hit in result.get("hits", []) for quantity in extract_quantities(str(hit.get("text", "")))
+    ]
+
+
+def _evidence_values(results: Iterable[dict[str, Any]]) -> tuple[list[float], set[str]]:
+    numbers: list[float] = []
+    strings: set[str] = set()
+    for result in results:
+        numbers += _document_numbers(result)
+        for value in _walk(result):
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                numbers.append(abs(float(value)))
+            elif isinstance(value, str):
+                strings.add(value)
+    return numbers, strings
+
+
+def _close(claimed: float, actual: float) -> bool:
+    if actual == 0:
+        return claimed == 0
+    return abs(claimed - actual) <= NUMERIC_TOLERANCE * actual
+
+
+def number_is_grounded(quantity: Quantity, numbers: Sequence[float]) -> bool:
+    """Signs are ignored, because a sentence says 'fell 5%' for -5. A percentage may also be a stored fraction."""
+    if any(_close(quantity.value, number) for number in numbers):
+        return True
+    return quantity.is_percent and any(_close(quantity.value, number * 100) for number in numbers)
+
+
+def _date_is_grounded(date: str, strings: set[str]) -> bool:
+    return any(date in text for text in strings)
+
+
+def _check_text(location: str, text: str, numbers: Sequence[float], strings: set[str]) -> tuple[int, list[Problem]]:
+    dates, _ = _dates_in(text)
+    quantities = extract_quantities(text)
+    problems = [
+        Problem(location=location, kind="number", text=quantity.raw)
+        for quantity in quantities
+        if not number_is_grounded(quantity, numbers)
+    ]
+    problems += [
+        Problem(location=location, kind="date", text=date) for date in dates if not _date_is_grounded(date, strings)
+    ]
+    return len(quantities) + len(dates), problems
+
+
+def verify_draft(draft: Draft, calls: Sequence[ToolCall]) -> Verification:
+    """Findings must be supported by the evidence they cite. The summary may draw on any successful call."""
+    by_id = {call.evidence_id: call.result for call in calls if call.ok and call.evidence_id and call.result}
+    citations = _known_citations(calls)
+    documents = [call.result for call in calls if call.ok and call.tool == "lookup_glossary" and call.result]
+    problems: list[Problem] = []
+    checked = failed = 0
+
+    all_numbers, all_strings = _evidence_values(by_id.values())
+    count, found = _check_text("summary", draft.summary, all_numbers, all_strings)
+    checked += count
+    failed += len(found)
+    problems += found
+
+    for index, finding in enumerate(draft.findings):
+        location = f"findings[{index}]"
+        unknown = [item for item in finding.evidence if item not in by_id and item not in citations]
+        problems += [Problem(location=location, kind="citation", text=item) for item in unknown]
+        cited_results = [by_id[item] for item in finding.evidence if item in by_id]
+        cited_documents = [
+            document for document in documents if any(hit["citation"] in finding.evidence for hit in document["hits"])
+        ]
+        numbers, strings = _evidence_values([*cited_results, *cited_documents])
+        count, found = _check_text(location, finding.claim, numbers, strings)
+        checked += count + len(finding.evidence)
+        failed += len(found) + len(unknown)
+        problems += found
+
+    for item in draft.citations:
+        checked += 1
+        if item not in citations and item not in by_id:
+            failed += 1
+            problems.append(Problem(location="citations", kind="citation", text=item))
+
+    score = 1.0 if checked == 0 else round((checked - failed) / checked, 4)
+    return Verification(passed=not problems, groundedness_score=score, checked=checked, problems=problems)
+
+
+def _known_citations(calls: Sequence[ToolCall]) -> set[str]:
+    """Only documents a lookup actually returned can be cited."""
+    return {
+        hit["citation"]
+        for call in calls
+        if call.ok and call.tool == "lookup_glossary" and call.result
+        for hit in call.result["hits"]
+    }

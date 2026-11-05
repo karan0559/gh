@@ -10,3 +10,5 @@ data/sales.db-*
 docs
 tests
 *.md
+.llm_cache/
+runs/

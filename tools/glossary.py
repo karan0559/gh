@@ -22,8 +22,8 @@ TITLE_WEIGHT = 10.0
 ALIAS_WEIGHT = 5.0
 BODY_WEIGHT = 1.0
 STOPWORDS = frozenset(
-    "a an and are can define did do does for how i in is it me mean means of on or our the to we what when who why "
-    "with you".split()
+    "a about an and are calculate calculated can counts define defined definition did do does explain for how i in "
+    "is it me mean meaning means of on or our please tell the to we what when who why with you".split()
 )
 Engine = Literal["fts5", "keyword"]
 
