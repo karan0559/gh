@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2 is in progress.**
+**Status: approved by Karan on 5 Nov 2026. M2 is done. M3 is next and needs Karan's go-ahead.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -106,7 +106,7 @@ Do one at a time, and stop and report after each.
 
 **Risk:** the magnitudes interact, so tuning could take more than one try. Timebox to two tuning passes, then report whatever criteria remain unmet.
 
-**Status, 5 Nov:** the data criteria pass at seed 42 and the deploy test passes locally. `master` is pushed to the private repo, and GitHub Actions run #1 (`7680de1`) is green, per Karan's screenshot. Still open: the deploy test on a real Render account, using `render.yaml`.
+**Status, 5 Nov: done.** The data criteria pass at seed 42. `master` is pushed to the private repo, and GitHub Actions run #1 (`7680de1`) is green, per Karan's screenshot. The later commits change only docs and `render.yaml`, and their runs were not seen as finished. The deploy test passed on Render; results are in section 5.
 
 ### M3: Tools and knowledge (5.5 h)
 
@@ -240,7 +240,7 @@ Checked 5 Nov 2026. Free tiers change often, so check again before M7.
 
 | Option | What I found | Source quality | Decision |
 |---|---|---|---|
-| **Render free web service** | 15-minute idle spin-down, 750 instance hours a month, ephemeral filesystem, no persistent disk, port from `PORT` (default 10000), Docker runtime offered. 512 MB and 0.1 CPU, about a minute to wake | Limits VERIFIED on Render's docs. RAM, CPU and wake time REPORTED | **First choice** |
+| **Render free web service** | 15-minute idle spin-down, 750 instance hours a month, ephemeral filesystem, no persistent disk, port from `PORT` (default 10000). Docker on the free plan works. 512 MiB and 0.15 CPU seen inside the container. Wake-up took 22.5 s after 17 minutes idle | Limits VERIFIED on Render's docs. Docker, memory, CPU and wake-up MEASURED in the M2 test | **Chosen** |
 | Docker Compose (local) | Not hosting, but gives durable storage for the crash-recovery demo | N/A | **Always provide** |
 | Google Cloud Run | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2M requests a month | REPORTED, including a search snippet of Google's page. I could not read the page itself | Fallback. Likely needs a billing account, which conflicts with "no paid hosting assumed" |
 | Hugging Face Spaces (Docker) | "Gradio and Docker Spaces run on compute and require a paid plan to create" | VERIFIED on HF's docs | **Rejected.** Older advice is out of date |
@@ -251,10 +251,21 @@ Checked 5 Nov 2026. Free tiers change often, so check again before M7.
 **Limits to state openly (INFERENCE from Render's docs):** `app.db` holds approvals, checkpoints and audit rows, and on Render's free tier it would be lost on spin-down, restart or redeploy. Pending approvals would vanish. `sales.db` is unaffected because it is built into the image.
 
 **Could not verify:**
-- That Render's free instance type accepts Docker services. The pages I read do not say so directly, so the M2 deploy test checks this on a real account.
-- Whether the full app fits in 512 MB. The M2 test measures the dependency stack only; re-measure in M7 with the agent running.
-- Whether Render requires a payment card.
+- Whether the full app fits in 512 MB. The M2 test measured the dependency stack only, peaking at 92.8 MB; re-measure in M7 with the agent running.
 - Cloud Run's region and billing conditions.
+
+**M2 deploy test on Render, 5 Nov (`https://insightpilot-spike.onrender.com`):**
+
+| Check | Result |
+|---|---|
+| Data matches the committed truth file | Yes, on Python 3.12.16 |
+| Read-only database | `delete` journal mode, no side files, folder not writable |
+| Warm `/probe` requests | 0.28 to 0.47 s, one at a time |
+| Five `/probe` requests at once | All HTTP 200, slowest 1.13 s |
+| Peak memory | 92.8 MB of 512 MiB |
+| Wake-up after 17 minutes idle | 22.5 s, with uptime confirming a restart |
+
+The wake-up matters for the demo: open the URL about a minute beforehand. It also fits the ephemeral disk warning above, because the process really does restart when idle.
 
 ## 6. LLM free-tier risk
 
