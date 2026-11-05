@@ -23,6 +23,7 @@ from typing import Any
 
 from data.config import (
     CAMPAIGN_NORTH_ID,
+    CAMPAIGN_VOLUME_UPLIFT,
     CAMPAIGNS,
     CATEGORIES,
     CATEGORY_MARGIN,
@@ -251,7 +252,7 @@ def build_orders_and_items(
                 up = prod["unit_price"]
                 cat = prod["category"]
 
-                # D1: Stockout – no P-17 in North during stockout window
+                # D1: Stockout – no stockout-product lines in North during stockout window
                 if (
                     prod["product_id"] == STOCKOUT_PRODUCT
                     and region_id == STOCKOUT_REGION
@@ -356,6 +357,59 @@ def build_orders_and_items(
             items.extend(b2b_items)
         current += datetime.timedelta(days=1)
 
+    # -------------------------------------------------------------------
+    # Plant C-03 volume uplift (D2): extra North orders while the campaign runs
+    # -------------------------------------------------------------------
+    uplift_rng = random.Random(rng.randint(0, 2**31))  # sub-stream
+    campaign = next(c for c in CAMPAIGNS if c["campaign_id"] == CAMPAIGN_NORTH_ID)
+    north_id = campaign["region_id"]
+    channel_ids = list(CHANNELS.keys())
+    channel_weights = [CHANNEL_SHARE[ch] for ch in channel_ids]
+    for d in _date_range(campaign["start_date"], campaign["end_date"]):
+        north_daily = DAILY_ORDER_VOLUME_BASE * scale * MONTH_SEASONALITY[d.month] * REGION_SHARE[north_id]
+        for _ in range(round(north_daily * CAMPAIGN_VOLUME_UPLIFT)):
+            oid = order_id_counter
+            order_id_counter += 1
+            gross = 0.0
+            disc = 0.0
+            uplift_items = []
+            for p in uplift_rng.choices(products, k=_triangular_int(uplift_rng, *ITEMS_PER_ORDER)):
+                qty = uplift_rng.randint(1, 4)
+                up = p["unit_price"]
+                dp = _max_discount(_active_campaigns(d, north_id, p["category"]))
+                lg = round(up * qty, 2)
+                ld = round(lg * dp / 100, 2)
+                gross += lg
+                disc += ld
+                uplift_items.append(
+                    {
+                        "item_id": item_id_counter,
+                        "order_id": oid,
+                        "product_id": p["product_id"],
+                        "quantity": qty,
+                        "unit_price": up,
+                        "discount_pct": dp,
+                        "line_gross": lg,
+                        "line_discount": ld,
+                    }
+                )
+                item_id_counter += 1
+            orders.append(
+                {
+                    "order_id": oid,
+                    "order_ref": make_ref(oid),
+                    "customer_id": uplift_rng.choice(retail_customers)["customer_id"],
+                    "region_id": north_id,
+                    "channel_id": uplift_rng.choices(channel_ids, weights=channel_weights, k=1)[0],
+                    "order_date": d.isoformat(),
+                    "status": "cancelled" if uplift_rng.random() < 0.05 else "completed",
+                    "revenue": round(gross, 2),
+                    "discount_amount": round(disc, 2),
+                    "notes": None,
+                }
+            )
+            items.extend(uplift_items)
+
     return orders, items
 
 
@@ -371,7 +425,7 @@ def build_returns(
     items: list[dict],
     scale: float = 1.0,
 ) -> list[dict]:
-    """Generate returns. Plants D4 (defective batch on P-22 in North)."""
+    """Generate returns. Plants D4 (defective batch on the configured product in North)."""
 
     # Build order -> items map
     order_items_map: dict[int, list[dict]] = {}
@@ -405,7 +459,7 @@ def build_returns(
                 reason = rng.choice(reasons)
 
             if rng.random() < return_prob:
-                refund = round(it["line_gross"] * rng.uniform(0.8, 1.0), 2)
+                refund = round((it["line_gross"] - it["line_discount"]) * rng.uniform(0.8, 1.0), 2)
                 ret_date = order_date + datetime.timedelta(days=rng.randint(1, 30))
                 if ret_date > END_DATE:
                     ret_date = END_DATE
@@ -434,7 +488,7 @@ def build_inventory(
     products: list[dict],
     scale: float = 1.0,
 ) -> list[dict]:
-    """Generate weekly inventory. Plants D1 (stockout of P-17 in North)."""
+    """Generate weekly inventory. Plants D1 (stockout of the configured product in North)."""
 
     rows: list[dict] = []
     region_ids = list(REGIONS.keys())
@@ -454,7 +508,7 @@ def build_inventory(
         for rid in region_ids:
             stock = int(rng.uniform(200, 1000) * scale)
             for week in mondays:
-                # D1: stockout of P-17 in North during the stockout window
+                # D1: stockout of the configured product in North during the stockout window
                 if pid == STOCKOUT_PRODUCT and rid == STOCKOUT_REGION:
                     if STOCKOUT_START <= week <= STOCKOUT_END:
                         stock = 0
@@ -702,10 +756,10 @@ def _compute_ground_truth(conn: sqlite3.Connection) -> dict:
         AND week_start BETWEEN ? AND ?
         """,
         (
-            "P-17",
-            1,
-            "2026-08-03",
-            "2026-09-06",
+            STOCKOUT_PRODUCT,
+            STOCKOUT_REGION,
+            STOCKOUT_START.isoformat(),
+            STOCKOUT_END.isoformat(),
         ),
     )
 
@@ -763,7 +817,10 @@ def _compute_ground_truth(conn: sqlite3.Connection) -> dict:
                 "region": "North",
                 "start_date": STOCKOUT_START.isoformat(),
                 "end_date": STOCKOUT_END.isoformat(),
-                "evidence": "inventory_weekly.stock_on_hand = 0 for 5 weeks; no P-17 lines in North in that window",
+                "evidence": (
+                    "inventory_weekly.stock_on_hand = 0 for 5 weeks; "
+                    f"no {STOCKOUT_PRODUCT} lines in North in that window"
+                ),
             },
             {
                 "id": "D2",
@@ -772,7 +829,8 @@ def _compute_ground_truth(conn: sqlite3.Connection) -> dict:
                 "region": "North",
                 "discount_pct": 12.0,
                 "end_date": CHURN_DATE.isoformat(),
-                "evidence": "campaigns.end_date = 2026-06-30 for C-03; discounts absent in Q3 2026",
+                "volume_uplift": CAMPAIGN_VOLUME_UPLIFT,
+                "evidence": "campaigns.end_date = 2026-06-30 for C-03; extra North orders and discounts stop in Q3",
             },
             {
                 "id": "D3",
@@ -790,7 +848,9 @@ def _compute_ground_truth(conn: sqlite3.Connection) -> dict:
                 "start_date": DEFECTIVE_START.isoformat(),
                 "end_date": DEFECTIVE_END.isoformat(),
                 "return_rate": DEFECTIVE_RETURN_RATE,
-                "evidence": "returns.reason = 'defective_batch'; ~35% return rate on P-22 North Aug-Sep 2026",
+                "evidence": (
+                    f"returns.reason = 'defective_batch'; ~35% return rate on {DEFECTIVE_PRODUCT} North Aug-Sep 2026"
+                ),
             },
         ],
         "edge_cases": {
@@ -852,7 +912,6 @@ def generate(
     db_path = Path(db_path)
     db_path.unlink(missing_ok=True)
     conn = sqlite3.connect(db_path)
-    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")

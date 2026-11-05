@@ -1,9 +1,13 @@
 """
-tests/test_data_generation.py – 20 tests for the Milestone 1 data foundation.
+tests/test_data_generation.py – tests for the data foundation.
 
-All numeric expectations come from data/ground_truth.json (the single source
-of truth). The db_conn and truth fixtures are defined in conftest.py and build
-a fresh database in a temp directory — no pre-existing sales.db required.
+Numeric expectations come from data/ground_truth.json (the single source of
+truth). The db_conn and truth fixtures are defined in conftest.py and build a
+fresh database in a temp directory — no pre-existing sales.db required.
+
+The materiality section checks that planted drivers matter, not only that they
+exist: an earlier dataset passed every existence check while its drivers were
+too small, or pointed the wrong way (see docs/AUDIT.md).
 """
 
 from __future__ import annotations
@@ -12,6 +16,8 @@ import datetime
 import sqlite3
 import subprocess
 import sys
+
+import pytest
 
 from data.config import (
     CAMPAIGN_NORTH_ID,
@@ -25,6 +31,7 @@ from data.config import (
     STOCKOUT_PRODUCT,
     STOCKOUT_REGION,
 )
+from tools.db import open_readonly_database
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -193,7 +200,7 @@ def test_north_drop_is_negative_and_significant(db_conn):
 
 
 def test_d1_stockout_zero_weeks(db_conn, truth):
-    """T13: P-17 North has the expected zero-stock weeks in Aug-Sep 2026."""
+    """T13: The stockout product in North has the expected zero-stock weeks in Aug-Sep 2026."""
     n = scalar(
         db_conn,
         """
@@ -208,7 +215,7 @@ def test_d1_stockout_zero_weeks(db_conn, truth):
 
 
 def test_d1_no_product_sales_during_stockout(db_conn):
-    """D1: P-17 has no North order-item rows during the stockout window."""
+    """D1: The stockout product has no North order-item rows during the stockout window."""
     n = scalar(
         db_conn,
         """
@@ -298,7 +305,7 @@ def test_d3_churned_customer_orders_weekly_before_churn(db_conn):
 
 
 def test_d4_defective_returns_present(db_conn, truth):
-    """T15: At least the minimum defective_batch returns on P-22 in North Aug-Sep 2026."""
+    """T15: At least the minimum defective_batch returns on the defective product in North Aug-Sep 2026."""
     n = scalar(
         db_conn,
         """
@@ -315,7 +322,7 @@ def test_d4_defective_returns_present(db_conn, truth):
 
 
 def test_d4_defective_return_rate(db_conn):
-    """D4: P-22 North return rate is close to the planted defective rate."""
+    """D4: The defective product's North return rate is close to the planted defective rate."""
     returned = scalar(
         db_conn,
         """
@@ -340,6 +347,115 @@ def test_d4_defective_return_rate(db_conn):
     )
     rate = returned / eligible
     assert abs(rate - DEFECTIVE_RETURN_RATE) <= 0.10, f"Return rate={rate:.3f}, expected≈{DEFECTIVE_RETURN_RATE:.3f}"
+
+
+# ---------------------------------------------------------------------------
+# 5b. Driver materiality (size and direction, by raw SQL)
+# ---------------------------------------------------------------------------
+
+Q2_2025 = ("2025-04-01", "2025-06-30")
+Q3_2025 = ("2025-07-01", "2025-09-30")
+Q2_2026 = ("2026-04-01", "2026-06-30")
+Q3_2026 = ("2026-07-01", "2026-09-30")
+CLEAN_ORDERS = """
+    WITH clean AS (
+        SELECT *
+        FROM orders
+        WHERE order_id IN (SELECT MIN(order_id) FROM orders WHERE status = 'completed' GROUP BY order_ref)
+    ),
+    refunds AS (SELECT order_id, SUM(refund_amount) AS refund FROM returns GROUP BY order_id)
+"""
+
+
+def _clean_net(conn: sqlite3.Connection, region_id: int, period: tuple[str, str], extra: str = "") -> float:
+    """Net revenue with de-duplication before any region filter."""
+    sql = f"""{CLEAN_ORDERS}
+    SELECT COALESCE(SUM(revenue - discount_amount - COALESCE(refund, 0)), 0)
+    FROM clean LEFT JOIN refunds USING (order_id)
+    WHERE region_id = ? AND order_date BETWEEN ? AND ? {extra}
+    """
+    return conn.execute(sql, (region_id, *period)).fetchone()[0]
+
+
+def _driver_effects(conn: sqlite3.Connection) -> dict[str, float]:
+    """Estimate how much each planted driver lowers North net revenue, in INR."""
+    # D1: sales rate on the Q3 days outside the stockout, applied to the 35 stockout days.
+    outside_window = scalar(
+        conn,
+        f"""{CLEAN_ORDERS}
+        SELECT SUM(i.line_gross - i.line_discount)
+        FROM clean o JOIN order_items i USING (order_id)
+        WHERE o.region_id = ? AND i.product_id = ?
+          AND o.order_date BETWEEN '2026-07-01' AND '2026-09-30'
+          AND o.order_date NOT BETWEEN '2026-08-03' AND '2026-09-06'
+        """,
+        (STOCKOUT_REGION, STOCKOUT_PRODUCT),
+    )
+    # D2: Q2 net revenue with the campaign against Q2 a year earlier, without the churned customer.
+    without_churned = f"AND customer_id <> '{CHURNED_CUSTOMER}'"
+    only_churned = f"AND customer_id = '{CHURNED_CUSTOMER}'"
+    return {
+        "D1": outside_window / 57 * 35,
+        "D2": _clean_net(conn, 1, Q2_2026, without_churned) - _clean_net(conn, 1, Q2_2025, without_churned),
+        "D3": _clean_net(conn, 1, Q2_2026, only_churned) - _clean_net(conn, 1, Q3_2026, only_churned),
+        "D4": scalar(
+            conn,
+            f"""{CLEAN_ORDERS}
+            SELECT SUM(r.refund_amount)
+            FROM returns r JOIN clean o USING (order_id)
+            WHERE r.reason = 'defective_batch' AND r.product_id = ? AND o.region_id = ?
+            """,
+            (DEFECTIVE_PRODUCT, DEFECTIVE_REGION),
+        ),
+    }
+
+
+@pytest.mark.parametrize("driver", ["D1", "D2", "D3", "D4"])
+def test_driver_is_at_least_five_percent_of_north_drop(db_conn, driver):
+    """Each driver lowers North net revenue by at least 5% of the QoQ drop."""
+    drop = _clean_net(db_conn, 1, Q2_2026) - _clean_net(db_conn, 1, Q3_2026)
+    effect = _driver_effects(db_conn)[driver]
+    assert effect >= 0.05 * drop, f"{driver}={effect:,.0f}, North drop={drop:,.0f}"
+
+
+def test_d2_campaign_lifts_north_order_volume(db_conn):
+    """D2: North orders in Q2 2026 are at least 15% above Q2 2025, with no such lift elsewhere."""
+    sql = "SELECT COUNT(*) FROM orders WHERE region_id = ? AND order_date BETWEEN ? AND ?"
+    north_lift = scalar(db_conn, sql, (1, *Q2_2026)) / scalar(db_conn, sql, (1, *Q2_2025))
+    assert north_lift >= 1.15, f"North Q2 volume ratio={north_lift:.3f}"
+    for peer in (2, 3, 4):
+        peer_lift = scalar(db_conn, sql, (peer, *Q2_2026)) / scalar(db_conn, sql, (peer, *Q2_2025))
+        assert peer_lift < 1.10, f"Region {peer} Q2 volume ratio={peer_lift:.3f}"
+
+
+def test_north_year_on_year_decline_stands_out_from_peers(db_conn):
+    """North's Q3 YoY decline is at least twice the largest peer's absolute YoY change."""
+
+    def yoy_pct(region_id: int) -> float:
+        before = _clean_net(db_conn, region_id, Q3_2025)
+        return (_clean_net(db_conn, region_id, Q3_2026) - before) / before * 100
+
+    north = yoy_pct(1)
+    largest_peer = max(abs(yoy_pct(peer)) for peer in (2, 3, 4))
+    assert north < 0
+    assert abs(north) >= 2 * largest_peer, f"North YoY={north:.2f}%, largest peer={largest_peer:.2f}%"
+
+
+def test_refund_never_exceeds_discounted_line_value(db_conn):
+    """A refund is at most what the customer paid for that line."""
+    overpaid = scalar(
+        db_conn,
+        """
+        SELECT COUNT(*)
+        FROM returns r
+        WHERE r.refund_amount > (
+            SELECT MAX(i.line_gross - i.line_discount)
+            FROM order_items i
+            WHERE i.order_id = r.order_id AND i.product_id = r.product_id
+        ) + 0.01
+        """,
+    )
+    assert overpaid == 0
 
 
 # ---------------------------------------------------------------------------
@@ -479,6 +595,30 @@ def test_determinism_same_seed(tmp_path):
     assert t1_data["north_q2_2026_net_revenue"] == t2_data["north_q2_2026_net_revenue"]
     c1.close()
     c2.close()
+
+
+def test_dataset_matches_committed_truth_exactly(db_conn, truth):
+    """Seed 42 reproduces the committed figures exactly, including across Python versions in CI."""
+    assert round(_clean_net(db_conn, 1, Q2_2026), 2) == truth["north_q2_2026_net_revenue"]
+    assert round(_clean_net(db_conn, 1, Q3_2026), 2) == truth["north_q3_2026_net_revenue"]
+    for table, expected in truth["counts"].items():
+        assert scalar(db_conn, f"SELECT COUNT(*) FROM {table}") == expected, table
+
+
+def test_readonly_open_creates_no_sidecar_files(tmp_path):
+    """The generated database opens read-only without writing -wal or -shm files beside it."""
+    from data.generate import generate
+
+    db_path = tmp_path / "sales.db"
+    generate(db_path=db_path, truth_path=tmp_path / "truth.json", seed=DEFAULT_SEED, scale=0.01)
+
+    connection = open_readonly_database(db_path)
+    try:
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        assert connection.execute("SELECT COUNT(*) FROM regions").fetchone()[0] == 4
+    finally:
+        connection.close()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["sales.db", "truth.json"]
 
 
 # ---------------------------------------------------------------------------

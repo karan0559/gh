@@ -1,15 +1,15 @@
 {
   "seed": 42,
   "scale": 1.0,
-  "north_q2_2026_net_revenue": 197253705.31,
-  "north_q3_2026_net_revenue": 176900408.5,
-  "north_drop_pct": -10.3183,
+  "north_q2_2026_net_revenue": 245136489.41,
+  "north_q3_2026_net_revenue": 167633938.29,
+  "north_drop_pct": -31.6161,
   "tolerance_pct": 2.0,
   "count_tolerance": 2000,
   "counts": {
-    "orders": 55666,
-    "order_items": 167318,
-    "returns": 6436,
+    "orders": 56302,
+    "order_items": 169221,
+    "returns": 6510,
     "inventory_weekly": 12480,
     "customers": 610,
     "products": 30,
@@ -19,18 +19,18 @@
   "drivers": {
     "D1_stockout_zero_weeks": 5,
     "D3_churned_customer_q3_orders": 0,
-    "D4_defective_returns": 41,
+    "D4_defective_returns": 42,
     "D4_defective_returns_min": 20
   },
   "planted_drivers": [
     {
       "id": "D1",
       "type": "stockout",
-      "product": "P-17",
+      "product": "P-26",
       "region": "North",
       "start_date": "2026-08-03",
       "end_date": "2026-09-06",
-      "evidence": "inventory_weekly.stock_on_hand = 0 for 5 weeks; no P-17 lines in North in that window"
+      "evidence": "inventory_weekly.stock_on_hand = 0 for 5 weeks; no P-26 lines in North in that window"
     },
     {
       "id": "D2",
@@ -39,7 +39,8 @@
       "region": "North",
       "discount_pct": 12.0,
       "end_date": "2026-06-30",
-      "evidence": "campaigns.end_date = 2026-06-30 for C-03; discounts absent in Q3 2026"
+      "volume_uplift": 0.25,
+      "evidence": "campaigns.end_date = 2026-06-30 for C-03; extra North orders and discounts stop in Q3"
     },
     {
       "id": "D3",
@@ -52,12 +53,12 @@
     {
       "id": "D4",
       "type": "returns_spike",
-      "product": "P-22",
+      "product": "P-16",
       "region": "North",
       "start_date": "2026-08-01",
       "end_date": "2026-09-30",
       "return_rate": 0.35,
-      "evidence": "returns.reason = 'defective_batch'; ~35% return rate on P-22 North Aug-Sep 2026"
+      "evidence": "returns.reason = 'defective_batch'; ~35% return rate on P-16 North Aug-Sep 2026"
     }
   ],
   "edge_cases": {

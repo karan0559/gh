@@ -1,7 +1,7 @@
 -- InsightPilot: NovaRetail sales database schema
 -- Dates stored as ISO text (YYYY-MM-DD). Currency is INR.
 
-PRAGMA journal_mode = WAL;
+-- Default journal mode on purpose: WAL makes read-only opens create -wal and -shm files.
 PRAGMA foreign_keys = ON;
 
 -- ---------------------------------------------------------------------------
