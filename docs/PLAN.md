@@ -106,7 +106,7 @@ Do one at a time, and stop and report after each.
 
 **Risk:** the magnitudes interact, so tuning could take more than one try. Timebox to two tuning passes, then report whatever criteria remain unmet.
 
-**Status, 5 Nov:** the data criteria pass at seed 42 and the deploy test passes locally. Still open: creating the repo, the push, a real GitHub Actions run, and the deploy test on a real Render account.
+**Status, 5 Nov:** the data criteria pass at seed 42 and the deploy test passes locally. `master` is pushed to the private repo. Still open: confirming the GitHub Actions run is green, and the deploy test on a real Render account.
 
 ### M3: Tools and knowledge (5.5 h)
 
