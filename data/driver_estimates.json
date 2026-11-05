@@ -1,0 +1,27 @@
+{
+  "north_q2_2026_net_revenue": 245136489.41,
+  "north_q3_2026_net_revenue": 167633938.29,
+  "north_drop": 77502551.12,
+  "drivers": {
+    "D1": {
+      "estimate_inr": 6313263.16,
+      "share_of_drop_pct": 8.15,
+      "method": "Q3 sales rate outside the stockout, applied to the stockout days"
+    },
+    "D2": {
+      "estimate_inr": 14734148.33,
+      "share_of_drop_pct": 19.01,
+      "method": "Q2 2026 net revenue with the campaign minus Q2 2025, without the churned customer"
+    },
+    "D3": {
+      "estimate_inr": 8220299.84,
+      "share_of_drop_pct": 10.61,
+      "method": "The churned customer's Q2 2026 net revenue minus its Q3 2026 net revenue"
+    },
+    "D4": {
+      "estimate_inr": 4224075.77,
+      "share_of_drop_pct": 5.45,
+      "method": "Refunds with reason defective_batch on North orders"
+    }
+  }
+}
