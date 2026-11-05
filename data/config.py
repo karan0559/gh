@@ -151,28 +151,31 @@ CAMPAIGNS: list[dict] = [
 # Planted drivers
 # ---------------------------------------------------------------------------
 
-# D1: Stockout of P-17 in North from 3 Aug 2026 to 6 Sep 2026
-STOCKOUT_PRODUCT: str = "P-17"
+# D1: Stockout of P-26 (Electronics) in North from 3 Aug 2026 to 6 Sep 2026
+STOCKOUT_PRODUCT: str = "P-26"
 STOCKOUT_REGION: int = 1  # North
 STOCKOUT_START: datetime.date = datetime.date(2026, 8, 3)
 STOCKOUT_END: datetime.date = datetime.date(2026, 9, 6)
 
 # D2: Campaign C-03 ends 30 Jun 2026 (already in CAMPAIGNS above)
 CAMPAIGN_NORTH_ID: str = "C-03"
+# Extra North orders while C-03 runs. Must exceed 13.6% (1 / 0.88 - 1), the breakeven
+# for a 12% discount; below that, ending the campaign would raise net revenue.
+CAMPAIGN_VOLUME_UPLIFT: float = 0.25
 
 # D3: B2B customer CU-B001 churns after 30 Jun 2026
 CHURNED_CUSTOMER: str = "CU-B001"
 CHURN_DATE: datetime.date = datetime.date(2026, 6, 30)
 
-# D4: Returns spike on P-22 in North, Aug–Sep 2026
-DEFECTIVE_PRODUCT: str = "P-22"
+# D4: Returns spike on P-16 (Electronics) in North, Aug–Sep 2026
+DEFECTIVE_PRODUCT: str = "P-16"
 DEFECTIVE_REGION: int = 1  # North
 DEFECTIVE_START: datetime.date = datetime.date(2026, 8, 1)
 DEFECTIVE_END: datetime.date = datetime.date(2026, 9, 30)
-DEFECTIVE_RETURN_RATE: float = 0.35  # ~35% of P-22 North orders returned
+DEFECTIVE_RETURN_RATE: float = 0.35  # ~35% of P-16 North order lines returned
 
-# Distractor: South seasonal dip every Q3 (not a planted anomaly – purely seasonal)
-SOUTH_Q3_SEASONALITY_FACTOR: float = 0.82  # South Q3 = 82% of South annual average
+# Distractor: every region dips in Q3 through MONTH_SEASONALITY. South is the one
+# planted in the eval questions because nothing else happened there.
 
 # ---------------------------------------------------------------------------
 # Edge cases
