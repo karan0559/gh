@@ -17,15 +17,15 @@ Then open `http://localhost:10000/probe`.
 
 ## Run on Render
 
-This needs your Render account and the repo pushed to GitHub. Dashboard labels may differ slightly.
+This needs your Render account. `render.yaml` in the repo root holds all the settings, including the free plan. Dashboard labels may differ slightly.
 
-1. Create a new **Web Service** and connect the private GitHub repo.
-2. Set the runtime to **Docker**, the Dockerfile path to `deploy/render_spike/Dockerfile`, and the build context to the repo root.
-3. Choose the **Free** instance type. **If Free is not offered for Docker, stop: that answers the first question.** Do not pick a paid plan.
-4. Deploy, then open `https://<your-service>.onrender.com/probe`.
-5. Wait more than 15 minutes, then open `/health` and note how long it takes to wake.
-6. Send back the `/probe` JSON, the wake time and any build errors.
-7. Delete the service.
+1. Sign in at https://dashboard.render.com and click **New > Blueprint**.
+2. Click **Connect** next to the `gh` repo. You may first need to connect your GitHub account and give Render access to the repo.
+3. Give the Blueprint a name, choose the `master` branch, and leave the Blueprint path as the default.
+4. Review the changes. The service should show the **free** plan. **If it shows a price, or asks you to choose a paid plan or add a card, stop and tell me: that answers the first question.**
+5. Click **Deploy Blueprint** and wait for the build to finish.
+6. Send the service URL (`https://<your-service>.onrender.com`) to the agent, or any build error. The agent can run the remaining checks, including the wake-up time, because these two endpoints are public.
+7. Delete the service when the test is finished.
 
 ## What to check in `/probe`
 
