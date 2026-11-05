@@ -61,17 +61,28 @@ insightpilot/
 ├── docs/                          # AUDIT.md (5 Nov findings), PLAN.md (current roadmap)
 ├── deploy/render_spike/           # throwaway M2 deploy test; M7 replaces it
 ├── tools/
-│   └── db.py                      # read-only SQLite helper
+│   ├── db.py                      # read-only SQLite helper, query timeout
+│   ├── errors.py, evidence.py     # typed tool errors, evidence IDs
+│   ├── metrics.py                 # compute_metric, compare_periods; the ONLY net-revenue definition
+│   ├── decompose.py               # decompose_change (net-revenue bridge by dimension)
+│   ├── sql_guard.py               # run_sql: parser checks, SQLite authorizer, row limit, timeout
+│   ├── schema.py                  # get_schema and the column access policy
+│   ├── glossary.py                # lookup_glossary (FTS5, keyword fallback)
+│   └── calc.py                    # arithmetic without eval
 ├── data/
 │   ├── __init__.py
 │   ├── config.py                  # world constants (drivers, campaigns, edge-case counts); no GT numbers
 │   ├── schema.sql                 # SQLite schema
 │   ├── generate.py                # deterministic generator and CLI
-│   └── ground_truth.json          # COMMITTED — single source of truth for test expectations
+│   ├── ground_truth.json          # COMMITTED — single source of truth for test expectations
+│   ├── estimate_drivers.py        # raw-SQL driver estimates; must never import tools/
+│   ├── driver_estimates.json      # COMMITTED output of estimate_drivers.py
+│   └── glossary/                  # definitions, policies and the analysis playbook
 └── tests/
     ├── conftest.py                # session fixtures: db_conn (builds fresh DB in tmp), truth (loads ground_truth.json)
     ├── test_data_generation.py    # expectations loaded from ground_truth.json; includes driver materiality tests
-    └── test_db.py                 # read-only helper tests
+    ├── test_db.py                 # read-only helper tests
+    └── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
 ```
 
 Generated (gitignored, recreate any time): `data/sales.db` (~18 MB).
@@ -86,7 +97,8 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q            # expect 44 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
+python -m pytest -q            # expect 346 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
@@ -256,13 +268,13 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 |---|---|---|
 | 1 | Data foundation (generator, ground truth, tests) | **Done** |
 | M2 | Safe repo and true data, plus a Render deploy test | **Done** |
-| M3 | Tools and knowledge | **Next** |
-| M4 | Agent MVP | Planned |
+| M3 | Tools and knowledge | **Done** |
+| M4 | Agent MVP | **Next** |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package; submit by 28 Nov | Planned |
 
-### Detail for the deterministic tools (M3 in `docs/PLAN.md`; its scope cuts take priority over this list)
+### Detail for the deterministic tools (done in M3; `docs/PLAN.md` records the scope cuts, and the eval cases moved to M6)
 
 Deliver deterministic tools with no LLM involved:
 

@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2 is done. M3 is next and needs Karan's go-ahead.**
+**Status: approved by Karan on 5 Nov 2026. M2 and M3 are done. M4 is next and needs Karan's go-ahead.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -130,6 +130,8 @@ No LLM is used in this milestone.
 - Glossary lookup returns the expected document for each test term.
 
 **Known trap, measured in M2:** de-duplicate with `order_id IN (SELECT MIN(order_id) ...)`. Joining a `MIN(order_id)` subquery and then `order_items` took 12 s on one query, because SQLite rescans the subquery for every row, and that would break the 5 s tool timeout.
+
+**Status, 5 Nov: done.** All acceptance criteria are met. Three choices worth knowing: `MATERIALIZED` on the clean-orders step and a less frequent timeout check made metric calls 3 to 5 times faster, there are 12 glossary documents rather than the 8 to 10 first planned, and `run_sql` refuses UNION outright, which also rules out recursive CTEs.
 
 ### M4: Agent MVP (5 h)
 

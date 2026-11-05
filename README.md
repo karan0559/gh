@@ -12,7 +12,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 44 passed
+python -m pytest -q              # expect 346 passed
 ruff check .
 ruff format --check .
 ```
@@ -24,7 +24,29 @@ it unless `--write-truth` is passed explicitly. Use `--db` and `--truth` for
 disposable output paths.
 
 The database helper uses SQLite's five-second connection timeout for lock waits.
-Query execution timeouts will be enforced separately by the SQL guard (M3).
+Query execution timeouts are enforced separately, by `fetch_with_timeout` in `tools/db.py`.
+
+## Tools (no LLM)
+
+Every tool takes a typed Pydantic request, returns a typed result with an evidence ID, and raises typed errors from `tools/errors.py`.
+
+| Tool | File | Purpose |
+|------|------|---------|
+| `compute_metric`, `compare_periods` | `tools/metrics.py` | Gross revenue, net revenue, order count, AOV and return rate, by region, category, product, channel, segment or customer |
+| `decompose_change` | `tools/decompose.py` | Splits a net-revenue change into gross, discount and refund effects, by dimension, and checks that it reconciles |
+| `run_sql` | `tools/sql_guard.py` | Guarded read-only SQL |
+| `get_schema` | `tools/schema.py` | Tables and columns, with PII flags |
+| `lookup_glossary` | `tools/glossary.py` | Keyword search over `data/glossary/`, using FTS5 with a keyword fallback |
+| `calc` | `tools/calc.py` | Arithmetic without `eval` |
+
+`run_sql` has three independent layers: parser checks on one SELECT with allowlisted tables, columns and functions; an SQLite authorizer that refuses the same reads inside the engine; and a read-only connection. Only the re-rendered query runs, never the raw text.
+
+Driver sizes in `data/driver_estimates.json` come from raw SQL in `data/estimate_drivers.py`, which imports nothing from `tools/`, so they can check the tools. To refresh them after changing the generator:
+
+```bash
+python -m data.generate --write-truth
+python -m data.estimate_drivers --write
+```
 
 ## The planted story (seed 42)
 
@@ -47,6 +69,11 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Driver figures are estimates that overlap.** They do not add up to an exact bridge. D2 compares Q2 2026 with Q2 2025, so it includes a year of noise; the planted effect is closer to 10% of North's base net revenue.
 - **Return rate depends on `--scale`.** The baseline is `0.04 * scale`, so datasets below scale 1.0 have fewer returns than the planted story assumes.
 - **Order region is not customer home region.** Most orders are placed outside the customer's home region. "North" always means the order's region.
+- **`run_sql` is safe, not necessarily correct.** It stops unsafe queries, but it cannot make hand-written SQL follow the official definitions: a query can still sum `orders.revenue` and call it net, or miss duplicates. Prefer the metric tools. The M5 verifier checks that numbers came from tools, not that the SQL was the right question.
+- **`run_sql` refuses some valid SQL.** UNION, recursive CTEs, comments and `SELECT *` on `customers` or `orders` are all refused. Queries must name their columns and be rewritten without those features.
+- **Recent return rates are incomplete.** Returns are attributed to the order date, and return dates are capped at the end of the data, so the latest orders have had less time to be returned.
+- **The glossary finds words, not meaning.** A synonym that no document contains will not match.
+- **NovaRetail's policies and some definitions are invented for this project.** That covers the data-sharing rules, the churn rule, and the choices that AOV uses net revenue and return rate counts order lines. None of them comes from Incedo.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 
@@ -58,8 +85,8 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 |---|---|---|
 | 1 | Data foundation (generator, ground truth, tests) | ✅ Done |
 | M2 | Safe repo and true data, plus a Render deploy test | ✅ Done |
-| M3 | Tools and knowledge | Next |
-| M4 | Agent MVP | Planned |
+| M3 | Tools and knowledge | ✅ Done |
+| M4 | Agent MVP | Next |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package | Planned |
