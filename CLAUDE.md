@@ -129,7 +129,7 @@ pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
-python -m pytest -q            # expect 652 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m pytest -q            # expect 653 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
