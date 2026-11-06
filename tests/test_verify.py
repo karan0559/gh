@@ -104,14 +104,26 @@ def test_wrong_values_are_caught(claim, kind):
     assert result.groundedness_score < 1.0
 
 
-def test_tolerance_is_half_a_percent():
-    within = ToolCall(
-        tool="run_sql", args={}, ok=True, evidence_id=OTHER_ID, result={"evidence_id": OTHER_ID, "value": 1000.0}
+@pytest.mark.parametrize(
+    ("claim", "passes"),
+    [
+        ("It was ₹245.14M.", True),  # exact to the written precision
+        ("It was ₹245.1M.", True),  # coarser rounding is allowed
+        ("It was ₹245M.", True),
+        ("It was ₹246.14M.", False),  # inside 0.5% but wrong at the written precision: caught since M5
+        ("It was ₹245.15M.", False),
+        ("It was ₹250M.", False),  # rounds wrongly, and is more than 0.5% away
+        ("It was 245136489.", True),
+        ("It was 245136490.", False),
+    ],
+)
+def test_numbers_must_match_as_written_and_within_half_a_percent(claim, passes):
+    """Mutation tests in M5 showed 0.5% alone is too loose for large values, so precision as written also counts."""
+    evidence = ToolCall(
+        tool="run_sql", args={}, ok=True, evidence_id=OTHER_ID, result={"evidence_id": OTHER_ID, "value": 245136489.41}
     )
-    good = Draft(summary="Done.", findings=[Finding(claim="It was 1004.", evidence=[OTHER_ID])])
-    bad = Draft(summary="Done.", findings=[Finding(claim="It was 1006.", evidence=[OTHER_ID])])
-    assert verify_draft(good, [within]).passed
-    assert not verify_draft(bad, [within]).passed
+    draft = Draft(summary="Done.", findings=[Finding(claim=claim, evidence=[OTHER_ID])])
+    assert verify_draft(draft, [evidence]).passed is passes
 
 
 def test_a_number_from_a_result_the_claim_did_not_cite_fails():

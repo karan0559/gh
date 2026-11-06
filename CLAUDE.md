@@ -64,6 +64,8 @@ insightpilot/
 ├── docs/                          # AUDIT.md (5 Nov findings), PLAN.md (current roadmap)
 ├── deploy/render_spike/           # throwaway M2 deploy test; M7 replaces it
 ├── agent/
+│   ├── store.py                   # app.db: requests, approvals, audit, mock mailbox; one-shot conditional updates
+│   ├── guardrails.py              # injection filter on input, personal-data check on output
 │   ├── llm.py                     # provider interface, disk cache, fallback, retry on 429; keys never leave here
 │   ├── schemas.py                 # Pydantic shapes for LLM output and the final AgentResponse
 │   ├── entities.py                # regex pre-pass and period arithmetic; the LLM never supplies dates or IDs
@@ -76,6 +78,7 @@ insightpilot/
 ├── api/
 │   ├── app.py                     # FastAPI: /api/requests (background job, polled), /api/config, /api/health, serves ui/
 │   └── __main__.py                # python -m api -> http://127.0.0.1:8000
+├── enterprise_mock/app.py         # mock mail service at /mock with fail_rate and latency_ms
 ├── ui/                            # index.html, app.css, app.js: no build step, no external assets, text-only rendering
 ├── eval/
 │   └── m4_acceptance.py           # real-LLM acceptance check; fails on purpose if the fixed plan answered
@@ -87,6 +90,7 @@ insightpilot/
 │   ├── sql_guard.py               # run_sql: parser checks, SQLite authorizer, row limit, timeout
 │   ├── schema.py                  # get_schema and the column access policy
 │   ├── glossary.py                # lookup_glossary (FTS5, keyword fallback)
+│   ├── email.py                   # send_report_email: approval gate, policy, idempotency, retries, circuit breaker
 │   ├── checks.py                  # check_evidence: stockouts, return reasons, last orders, ended campaigns
 │   └── calc.py                    # arithmetic without eval
 ├── data/
@@ -104,7 +108,7 @@ insightpilot/
     ├── test_db.py                 # read-only helper tests
     ├── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
     └── test_llm.py, test_entities.py, test_registry.py, test_verify.py, test_agent_graph.py, test_m4_acceptance.py,
-        test_checks.py, test_api.py
+        test_checks.py, test_api.py, test_m5_safety.py
 ```
 
 Generated (gitignored, recreate any time): `data/sales.db` (~18 MB).
@@ -274,6 +278,7 @@ insightpilot/
 ├── enterprise_mock/  # email, tickets, scheduler plus fault injection
 ├── data/             # generator (exists), glossary/ docs (Milestone 2)
 ├── eval/             # test cases, runner, baseline, ablations, reports
+├── enterprise_mock/app.py         # mock mail service at /mock with fail_rate and latency_ms
 ├── ui/               # Streamlit app
 ├── tests/
 ├── docker-compose.yml
@@ -293,8 +298,8 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | M3 | Tools and knowledge | **Done** |
 | M4 | Agent MVP | **Done** (18/18 with a real LLM) |
 | UI | FastAPI web frontend (Karan's request, 6 Nov) | **Done** |
-| M5 | Approval, verifier, failure handling | Planned |
-| M6 | Evaluation (32 cases) | Planned |
+| M5 | Approval, verifier, failure handling | **Done** |
+| M6 | Evaluation (32 cases) | **Next** |
 | M7 | Deploy and package; submit by 28 Nov | Planned |
 
 ### Detail for the deterministic tools (done in M3; `docs/PLAN.md` records the scope cuts, and the eval cases moved to M6)

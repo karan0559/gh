@@ -1,0 +1,167 @@
+"""``send_report_email``: the one high-risk tool. It refuses to run without an approved approval record.
+
+The approval gate lives here, in the tool, not in a prompt or the graph. Whatever a model says or an injected text
+asks for, a send needs a row in ``app.db`` that a human with the approver key marked as approved, and the tool sends
+the arguments stored in that row, not arguments from the caller. The approval ID is the idempotency key, so retries
+and repeated clicks send one email.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, Field, field_validator
+
+from agent.store import AppStore
+from tools.errors import ToolError
+from tools.evidence import evidence_id
+from tools.glossary import get_document
+
+EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = (0.5, 1.0)
+TIMEOUT_SECONDS = 5.0
+
+
+class ApprovalRequiredError(ToolError):
+    code = "approval_required"
+
+
+class PolicyViolationError(ToolError):
+    code = "policy_violation"
+
+
+class ServiceUnavailableError(ToolError):
+    code = "service_unavailable"
+    retryable = True
+
+
+class CircuitOpenError(ToolError):
+    code = "circuit_open"
+    retryable = True
+
+
+class SendEmailArgs(BaseModel):
+    to: list[str] = Field(min_length=1, max_length=10)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=20_000)
+
+    @field_validator("to")
+    @classmethod
+    def _valid_addresses(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip().lower() for value in values]
+        for value in cleaned:
+            if not EMAIL_PATTERN.match(value):
+                raise ValueError(f"not an email address: {value}")
+        return cleaned
+
+
+class EmailResult(BaseModel):
+    evidence_id: str
+    approval_id: str
+    message_id: str
+    to: list[str]
+    duplicate: bool
+    attempts: int
+
+
+class CircuitBreaker:
+    """Opens after ``threshold`` failures in a row, then refuses calls until ``reset_seconds`` have passed."""
+
+    def __init__(self, threshold: int = 5, reset_seconds: float = 30.0, clock: Callable[[], float] = time.monotonic):
+        self.threshold, self.reset_seconds, self.clock = threshold, reset_seconds, clock
+        self.failures = 0
+        self.opened_at: float | None = None
+
+    @property
+    def state(self) -> str:
+        if self.opened_at is None:
+            return "closed"
+        return "half_open" if self.clock() - self.opened_at >= self.reset_seconds else "open"
+
+    def before_call(self) -> None:
+        if self.state == "open":
+            raise CircuitOpenError("The mail service failed repeatedly, so calls are paused. Try again shortly.")
+
+    def record_success(self) -> None:
+        self.failures, self.opened_at = 0, None
+
+    def record_failure(self) -> None:
+        self.failures += 1
+        if self.failures >= self.threshold or self.state == "half_open":
+            self.opened_at = self.clock()
+
+
+def allowed_domains() -> set[str]:
+    """From the data-sharing policy document, so the policy and its enforcement cannot drift apart."""
+    raw = get_document("data_sharing_policy").metadata.get("allowed_recipient_domains", "")
+    return {domain.strip().lower() for domain in raw.split(",") if domain.strip()}
+
+
+def policy_problems(recipients: list[str]) -> list[str]:
+    allowed = allowed_domains()
+    outside = [address for address in recipients if address.split("@")[-1].lower() not in allowed]
+    if not outside:
+        return []
+    return [f"{', '.join(outside)} is outside the allowed domains ({', '.join(sorted(allowed))})."]
+
+
+def _post(
+    client: httpx.Client, url: str, args: SendEmailArgs, key: str, breaker: CircuitBreaker, sleep: Callable
+) -> tuple[dict[str, Any], int]:
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        breaker.before_call()
+        try:
+            response = client.post(
+                url, json=args.model_dump(), headers={"Idempotency-Key": key}, timeout=TIMEOUT_SECONDS
+            )
+        except httpx.HTTPError as error:
+            failure = f"{type(error).__name__}"
+        else:
+            if response.status_code == 200:
+                breaker.record_success()
+                return response.json(), attempt
+            if response.status_code < 500:
+                raise ToolError(f"The mail service refused the message: HTTP {response.status_code}.", "send_refused")
+            failure = f"HTTP {response.status_code}"
+        breaker.record_failure()
+        if attempt < MAX_ATTEMPTS:
+            sleep(BACKOFF_SECONDS[min(attempt - 1, len(BACKOFF_SECONDS) - 1)])
+    raise ServiceUnavailableError(f"The mail service failed {MAX_ATTEMPTS} times ({failure}).")
+
+
+def send_report_email(
+    store: AppStore,
+    approval_id: str,
+    client: httpx.Client,
+    base_url: str,
+    breaker: CircuitBreaker,
+    sleep: Callable[[float], None] = time.sleep,
+) -> EmailResult:
+    """Send the email an approver approved. Calling this directly without an approval always fails."""
+    approval = store.get_approval(approval_id)
+    if approval is None or approval.tool != "send_report_email":
+        raise ApprovalRequiredError("No approval record exists for this send.")
+    if approval.status != "approved" or approval.final_args is None:
+        raise ApprovalRequiredError(f"This send is {approval.status}, not approved.")
+    if approval.execution and approval.execution.get("message_id"):
+        return EmailResult(**{**approval.execution, "duplicate": True})
+    args = SendEmailArgs.model_validate(approval.final_args)
+    problems = policy_problems(args.to)
+    if problems:
+        raise PolicyViolationError(problems[0])
+    payload, attempts = _post(client, f"{base_url}/mock/email/send", args, approval_id, breaker, sleep)
+    result = EmailResult(
+        evidence_id=evidence_id("send_report_email", {"approval_id": approval_id}),
+        approval_id=approval_id,
+        message_id=payload["message_id"],
+        to=args.to,
+        duplicate=payload["duplicate"],
+        attempts=attempts,
+    )
+    store.mark_executed(approval_id, result.model_dump())
+    return result

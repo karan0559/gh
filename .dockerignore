@@ -12,3 +12,5 @@ tests
 *.md
 .llm_cache/
 runs/
+# app.db and checkpoints.db: requests, approvals, audit log, paused runs
+var/

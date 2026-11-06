@@ -1,0 +1,298 @@
+"""``app.db``: requests, approvals, the audit log and the mock mailbox. Separate from the read-only ``sales.db``.
+
+Every state change that matters for safety is a single conditional UPDATE, so two clicks on "approve" or two
+workers cannot both win. Each call opens its own connection, so the store is safe to share across threads.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+ApprovalStatus = Literal["pending", "approved", "rejected"]
+Decision = Literal["approve", "edit", "reject"]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests (
+    request_id TEXT PRIMARY KEY, question TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, elapsed_seconds REAL,
+    trace_json TEXT NOT NULL DEFAULT '[]', result_json TEXT, error TEXT, requested_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approvals (
+    approval_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, tool TEXT NOT NULL,
+    proposed_args_json TEXT NOT NULL, final_args_json TEXT, args_hash TEXT NOT NULL, policy_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')), edited INTEGER NOT NULL DEFAULT 0,
+    requested_by TEXT NOT NULL, decided_by TEXT, reason TEXT, created_at TEXT NOT NULL, decided_at TEXT,
+    executed_at TEXT, execution_json TEXT
+);
+CREATE TABLE IF NOT EXISTS audit (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL,
+    request_id TEXT, approval_id TEXT, detail_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mock_emails (
+    idempotency_key TEXT PRIMARY KEY, message_id TEXT NOT NULL, to_json TEXT NOT NULL, subject TEXT NOT NULL,
+    body TEXT NOT NULL, sent_at TEXT NOT NULL
+);
+"""
+
+
+def now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def args_hash(args: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(args, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+class Approval(BaseModel):
+    approval_id: str
+    request_id: str
+    tool: str
+    proposed_args: dict[str, Any]
+    final_args: dict[str, Any] | None
+    args_hash: str
+    policy: list[str]
+    status: ApprovalStatus
+    edited: bool
+    requested_by: str
+    decided_by: str | None
+    reason: str | None
+    created_at: str
+    decided_at: str | None
+    executed_at: str | None
+    execution: dict[str, Any] | None
+
+
+class DecisionError(Exception):
+    """The approval does not exist, or was already decided."""
+
+
+class AppStore:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(SCHEMA)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    # Requests
+
+    def create_request(self, request_id: str, question: str, mode: str, requested_by: str) -> None:
+        stamp = now()
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO requests (request_id, question, mode, status, created_at, updated_at, requested_by) "
+                "VALUES (?, ?, ?, 'running', ?, ?, ?)",
+                (request_id, question, mode, stamp, stamp, requested_by),
+            )
+
+    def update_request(self, request_id: str, **fields: Any) -> None:
+        columns = {"status", "elapsed_seconds", "error", "trace", "result"}
+        assert set(fields) <= columns, fields
+        values: dict[str, Any] = {"updated_at": now()}
+        for key, value in fields.items():
+            if key in ("trace", "result"):
+                values[f"{key}_json"] = json.dumps(value, ensure_ascii=False)
+            else:
+                values[key] = value
+        assignments = ", ".join(f"{key} = ?" for key in values)
+        with self._connect() as connection:
+            connection.execute(
+                f"UPDATE requests SET {assignments} WHERE request_id = ?", (*values.values(), request_id)
+            )
+
+    def get_request(self, request_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM requests WHERE request_id = ?", (request_id,)).fetchone()
+        if row is None:
+            return None
+        return {
+            "request_id": row["request_id"],
+            "question": row["question"],
+            "mode": row["mode"],
+            "status": row["status"],
+            "elapsed_seconds": row["elapsed_seconds"],
+            "trace": json.loads(row["trace_json"]),
+            "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "error": row["error"],
+            "requested_by": row["requested_by"],
+            "created_at": row["created_at"],
+        }
+
+    def mark_unfinished_as_interrupted(self) -> int:
+        """After a restart, runs that were mid-flight cannot continue. Paused approvals can, so they are kept."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE requests SET status = 'error', error = 'Interrupted by a restart.', updated_at = ? "
+                "WHERE status = 'running'",
+                (now(),),
+            )
+            return cursor.rowcount
+
+    # Approvals
+
+    def create_approval(
+        self, request_id: str, tool: str, args: dict[str, Any], policy: list[str], requested_by: str
+    ) -> Approval:
+        approval_id = f"a-{uuid.uuid4().hex[:10]}"
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO approvals (approval_id, request_id, tool, proposed_args_json, args_hash, policy_json, "
+                "status, requested_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                (
+                    approval_id,
+                    request_id,
+                    tool,
+                    json.dumps(args),
+                    args_hash(args),
+                    json.dumps(policy),
+                    requested_by,
+                    now(),
+                ),
+            )
+        approval = self.get_approval(approval_id)
+        assert approval is not None
+        return approval
+
+    def get_approval(self, approval_id: str) -> Approval | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM approvals WHERE approval_id = ?", (approval_id,)).fetchone()
+        return _approval(row) if row else None
+
+    def list_approvals(self, status: ApprovalStatus | None = None) -> list[Approval]:
+        query, params = "SELECT * FROM approvals", ()
+        if status:
+            query, params = f"{query} WHERE status = ?", (status,)
+        with self._connect() as connection:
+            rows = connection.execute(f"{query} ORDER BY created_at DESC, approval_id", params).fetchall()
+        return [_approval(row) for row in rows]
+
+    def decide(
+        self,
+        approval_id: str,
+        decision: Decision,
+        decided_by: str,
+        edited_args: dict[str, Any] | None = None,
+        reason: str | None = None,
+    ) -> Approval:
+        """Record a decision once. A second decision on the same approval raises DecisionError."""
+        approval = self.get_approval(approval_id)
+        if approval is None:
+            raise DecisionError("Unknown approval.")
+        status = "rejected" if decision == "reject" else "approved"
+        final = None if decision == "reject" else (edited_args if decision == "edit" else approval.proposed_args)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE approvals SET status = ?, final_args_json = ?, edited = ?, decided_by = ?, reason = ?, "
+                "decided_at = ? WHERE approval_id = ? AND status = 'pending'",
+                (
+                    status,
+                    json.dumps(final) if final is not None else None,
+                    int(decision == "edit"),
+                    decided_by,
+                    reason,
+                    now(),
+                    approval_id,
+                ),
+            )
+        if cursor.rowcount != 1:
+            raise DecisionError(f"Already {approval.status}.")
+        decided = self.get_approval(approval_id)
+        assert decided is not None
+        return decided
+
+    def mark_executed(self, approval_id: str, execution: dict[str, Any]) -> bool:
+        """Record the result of running an approved action. Returns False if it had already been recorded."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE approvals SET executed_at = ?, execution_json = ? "
+                "WHERE approval_id = ? AND executed_at IS NULL",
+                (now(), json.dumps(execution), approval_id),
+            )
+        return cursor.rowcount == 1
+
+    # Audit
+
+    def audit(
+        self,
+        actor: str,
+        event: str,
+        request_id: str | None = None,
+        approval_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO audit (at, actor, event, request_id, approval_id, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (now(), actor, event, request_id, approval_id, json.dumps(detail or {}, ensure_ascii=False)),
+            )
+
+    def list_audit(self, limit: int = 200, request_id: str | None = None) -> list[dict[str, Any]]:
+        query, params = "SELECT * FROM audit", []
+        if request_id:
+            query += " WHERE request_id = ?"
+            params.append(request_id)
+        with self._connect() as connection:
+            rows = connection.execute(f"{query} ORDER BY audit_id DESC LIMIT ?", (*params, limit)).fetchall()
+        return [{**dict(row), "detail": json.loads(row["detail_json"])} for row in rows]
+
+    # Mock mailbox
+
+    def record_email(self, idempotency_key: str, to: list[str], subject: str, body: str) -> tuple[str, bool]:
+        """Store a sent email once per key. Returns (message_id, duplicate)."""
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT message_id FROM mock_emails WHERE idempotency_key = ?", (idempotency_key,)
+            ).fetchone()
+            if existing:
+                return existing["message_id"], True
+            message_id = f"m-{uuid.uuid4().hex[:10]}"
+            connection.execute(
+                "INSERT INTO mock_emails VALUES (?, ?, ?, ?, ?, ?)",
+                (idempotency_key, message_id, json.dumps(to), subject, body, now()),
+            )
+            return message_id, False
+
+    def list_emails(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM mock_emails ORDER BY sent_at DESC").fetchall()
+        return [{**dict(row), "to": json.loads(row["to_json"])} for row in rows]
+
+
+def _approval(row: sqlite3.Row) -> Approval:
+    return Approval(
+        approval_id=row["approval_id"],
+        request_id=row["request_id"],
+        tool=row["tool"],
+        proposed_args=json.loads(row["proposed_args_json"]),
+        final_args=json.loads(row["final_args_json"]) if row["final_args_json"] else None,
+        args_hash=row["args_hash"],
+        policy=json.loads(row["policy_json"]),
+        status=row["status"],
+        edited=bool(row["edited"]),
+        requested_by=row["requested_by"],
+        decided_by=row["decided_by"],
+        reason=row["reason"],
+        created_at=row["created_at"],
+        decided_at=row["decided_at"],
+        executed_at=row["executed_at"],
+        execution=json.loads(row["execution_json"]) if row["execution_json"] else None,
+    )

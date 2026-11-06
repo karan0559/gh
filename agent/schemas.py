@@ -21,7 +21,7 @@ ToolName = Literal[
     "run_sql",
     "calc",
 ]
-ResponseStatus = Literal["answered", "needs_clarification", "no_data", "not_supported"]
+ResponseStatus = Literal["answered", "needs_clarification", "no_data", "not_supported", "blocked"]
 RunMode = Literal["llm", "fixed_plan"]
 
 
@@ -62,8 +62,12 @@ class Draft(BaseModel):
 
 
 class Action(BaseModel):
+    """A high-risk action the agent proposed. status: pending_approval, sent, rejected, failed or not_available."""
+
     tool: str
     status: str
+    approval_id: str | None = None
+    detail: str = ""
 
 
 class UsageSummary(BaseModel):

@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov Karan asked for a professional web frontend, which is now built (`python -m api`), and for a look at answering questions on his own data. See `docs/PROJECT_OVERVIEW.md`.**
+**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov M5 is done. Karan asked for a web frontend, now built (`python -m api`), and for a look at answering questions on his own data. See `docs/PROJECT_OVERVIEW.md`.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -172,6 +172,15 @@ Decisions made during the build:
   - Idempotency keys.
 - Run the graph in a worker thread, so calls to the mounted mock cannot block the API's event loop.
 - Tests for all of the above (0.25 h).
+
+**Status, 6 Nov: done.** Every acceptance criterion has a passing test, in `tests/test_api.py` and `tests/test_m5_safety.py`, and the flow was also run by hand on the live server over real HTTP: an analyst approval got 403, an edit to an allowed recipient got 200, a second approval got 409, exactly one email was sent, and the audit log recorded every step. What was built:
+- `interrupt()` with SQLite checkpoints (`var/checkpoints.db`), so a pending approval survives a restart. A test restarts the app between request and approval.
+- The approval gate is enforced in `tools/email.py`: the tool sends only the arguments stored in an approved row of `app.db`, and the approval ID is the idempotency key, so the mail service stores one email however often it is called.
+- Two API keys (analyst, approver), no approving your own request, the data-sharing policy enforced in the tool even after approval, and an audit table.
+- A mock mail service at `/mock`, called over HTTP, with `fail_rate` and `latency_ms`. Three tries with backoff, then a typed error, and a circuit breaker that opens after 5 failures in a row.
+- Input injection filter and an output personal-data check, both as second layers.
+- **Mutation tests changed the verifier.** They found 7 of 82 wrong numbers slipping through. 0.5% of ₹245.14M is ₹1.2M, so ₹246.14M passed. Numbers must now also match to the precision they are written in. Wrong numbers that happen to equal another real value in the same evidence, such as "West fell 11.46%" when 11.46% is South's figure, cannot be caught by number checks; the test counts them separately, and they are a Known Limit.
+- The web page gained a role switch, approval cards, an approvals queue with the mock outbox, and an audit log view.
 
 **Acceptance criteria**
 - A test confirms no email can be sent without approval, including by calling the tool directly.

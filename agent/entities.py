@@ -56,7 +56,8 @@ _METRICS: tuple[tuple[re.Pattern[str], MetricName], ...] = (
     (re.compile(r"\b(?:order count|orders?\b)", re.I), "order_count"),
 )
 _AMBIGUOUS_REVENUE = re.compile(r"\b(?:revenue|sales)\b", re.I)
-_SHARE = re.compile(r"\b(?:e-?mail|send|share|forward|schedule|export)\b", re.I)
+# "email addresses" is a noun, not a request to send something.
+_SHARE = re.compile(r"\b(?:e-?mail|send|share|forward|schedule|export)\b(?!\s+address)", re.I)
 _ROOT_CAUSE = re.compile(r"\b(?:why|cause[sd]?|drivers?|reasons?|explain|what happened)\b", re.I)
 _COMPARE = re.compile(
     r"\b(?:compare[sd]?|comparison|vs\.?|versus|against|difference|qoq|yoy|year[\s-]on[\s-]year)\b", re.I
@@ -343,6 +344,30 @@ def resolve_periods(entities: Entities) -> Entities:
 def outside_data(entities: Entities) -> list[str]:
     """Labels of asked-for periods with no complete coverage in the data."""
     return [period.label for period in entities.periods if not _within_data(period)]
+
+
+_SHARE_PHRASE = re.compile(
+    r"\b(?:and\s+)?(?:please\s+)?(?:e-?mail|send|share|forward)\b"
+    r"(?:\s+(?:it|this|that|them|me|the\s+(?:report|analysis|answer|results?|findings)))?(?:\s+to)?",
+    re.I,
+)
+
+
+def is_share_request(question: str) -> bool:
+    return bool(_SHARE.search(question))
+
+
+def share_analysis_intent(question: str, entities: Entities) -> Intent:
+    """For 'email the Q3 North revenue drop analysis to x', the analysis to run before proposing the email."""
+    stripped = _SHARE_PHRASE.sub(" ", _EMAIL.sub(" ", question))
+    intent = classify_by_rules(stripped, entities).intent
+    if intent in ("unknown", "report_share", "definition"):
+        return (
+            "root_cause"
+            if _ROOT_CAUSE.search(stripped) or re.search(r"\b(?:drop|fall|dip|decline)", stripped, re.I)
+            else "kpi_lookup"
+        )
+    return intent
 
 
 def missing_entity_question(intent: Intent, entities: Entities) -> str | None:
