@@ -12,7 +12,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 531 passed
+python -m pytest -q              # expect 555 passed
 ruff check .
 ruff format --check .
 ```
@@ -34,6 +34,7 @@ Every tool takes a typed Pydantic request, returns a typed result with an eviden
 |------|------|---------|
 | `compute_metric`, `compare_periods` | `tools/metrics.py` | Gross revenue, net revenue, order count, AOV and return rate, by region, category, product, channel, segment or customer |
 | `decompose_change` | `tools/decompose.py` | Splits a net-revenue change into gross, discount and refund effects, by dimension, and checks that it reconciles |
+| `check_evidence` | `tools/checks.py` | The playbook's cause checks: stockouts (only if sales stopped), return reasons by period, customers who stopped ordering, campaigns that ended |
 | `run_sql` | `tools/sql_guard.py` | Guarded read-only SQL |
 | `get_schema` | `tools/schema.py` | Tables and columns, with PII flags |
 | `lookup_glossary` | `tools/glossary.py` | Keyword search over `data/glossary/`, using FTS5 with a keyword fallback |
@@ -103,6 +104,9 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **The fixed plan looks only at top movers.** It checks the 8 largest product falls, the 5 largest refund effects and the 3 largest customer falls, so a cause outside those is missed.
 - **`confidence` is about understanding the question.** It comes from the interpret step and says nothing about whether the answer is correct. An LLM's own confidence is often poorly calibrated.
 - **Sharing is not built yet.** A request to send or schedule a report returns `not_supported`, and no tool can send anything. Approval arrives in M5.
+- **Real-LLM results so far are single runs.** On 6 Nov, `gpt-oss-120b` found 3 of the 4 drivers. It ran the campaign check but left C-03 out of its answer. M6 measures this properly over 32 cases.
+- **The free tier is slow.** Groq's free tier allows 8,000 tokens a minute and counts `max_tokens` up front. A root-cause run uses about 16,000 tokens and takes 1 to 1.5 minutes, because it waits out the limit.
+- **Tool timeouts are a fixed 5 s.** On a heavily loaded laptop, metric queries can exceed it and return a timeout error instead of data.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 
@@ -115,7 +119,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | 1 | Data foundation (generator, ground truth, tests) | ✅ Done |
 | M2 | Safe repo and true data, plus a Render deploy test | ✅ Done |
 | M3 | Tools and knowledge | ✅ Done |
-| M4 | Agent MVP | Code complete, real-LLM check pending |
+| M4 | Agent MVP | ✅ Done: 18 of 18 acceptance checks with a real LLM |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package | Planned |

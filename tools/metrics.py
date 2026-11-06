@@ -90,6 +90,15 @@ class Period(BaseModel):
     start: datetime.date
     end: datetime.date
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value: object) -> object:
+        """Also accept "2026-07-01..2026-09-30", the form the agent's result summaries show the model."""
+        if isinstance(value, str) and ".." in value:
+            start, _, end = value.partition("..")
+            return {"start": start.strip(), "end": end.strip()}
+        return value
+
     @model_validator(mode="after")
     def _start_not_after_end(self) -> Period:
         if self.start > self.end:

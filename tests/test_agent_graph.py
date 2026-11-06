@@ -158,7 +158,7 @@ def test_noise_is_not_named_as_a_cause(headline):
 
 def test_zero_stock_with_continuing_sales_is_not_a_stockout(headline):
     """Stock records can read zero while sales continue, and that must not be called a stockout."""
-    queries = [call for call in headline.tool_calls if call.tool == "run_sql"]
+    queries = [call for call in headline.tool_calls if call.tool == "check_evidence"]
     stock = next(call for call in queries if "zero_stock_weeks" in call.result["columns"])
     rows = {row[0]: dict(zip(stock.result["columns"], row)) for row in stock.result["rows"]}
     assert rows["P-26"]["lines_sold_in_zero_weeks"] == 0
@@ -187,7 +187,7 @@ def test_a_saved_trace_shows_steps_built_on_earlier_results(headline):
     dependent = [call for call in headline.tool_calls if call.uses_values_from]
     decomposition = next(call for call in headline.tool_calls if call.tool == "decompose_change")
     assert dependent
-    assert all(call.tool == "run_sql" for call in dependent)
+    assert all(call.tool == "check_evidence" for call in dependent)
     assert decomposition.evidence_id in dependent[0].uses_values_from
 
 
@@ -467,6 +467,27 @@ def test_the_llm_failing_at_reflect_keeps_the_evidence_so_far(sales_db_path):
     record = run(KPI, sales_db_path, ScriptedLLM(reflect=[down()]))
     assert (record.response.mode, record.response.status) == ("fixed_plan", "answered")
     assert "₹167.63M" in record.response.summary
+
+
+def test_fixed_checks_still_run_after_the_llm_ran_its_own_query(sales_db_path):
+    """Found in the first real run: an LLM query made the fallback skip every evidence check."""
+    opening = decision(
+        step(
+            "decompose_change",
+            {"period_a": Q2, "period_b": Q3, "filters": {"region": "North"}, "dimensions": ["product", "customer"]},
+        ),
+        step("run_sql", {"query": "SELECT campaign_name, start_date, end_date FROM campaigns"}),
+    )
+    provider = ScriptedLLM(
+        interpret=[json.dumps({"intent": "root_cause", "confidence": 0.9, "metric": "net_revenue"})],
+        plan=[opening],
+        reflect=[down()],
+    )
+    record = run(HEADLINE, sales_db_path, provider)
+    answer = text_of(record)
+    assert record.response.mode == "fixed_plan"
+    assert "Stockout: P-26" in answer
+    assert "Lost customer: CU-B001" in answer
 
 
 def test_the_llm_failing_at_draft_uses_the_template(sales_db_path):

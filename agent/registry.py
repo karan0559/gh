@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from tools.calc import CalcRequest, calc
+from tools.checks import CheckRequest, check_evidence
 from tools.db import open_readonly_database
 from tools.decompose import DecomposeRequest, decompose_change
 from tools.errors import ToolError
@@ -86,6 +87,16 @@ REGISTRY: dict[str, ToolSpec] = {
             True,
             "decompose_change(period_a, period_b, filters?, dimensions?, top_n?): net-revenue change split into gross, "
             'discount and refund effects, by "product", "channel", "customer" and others. Shows where, not why.',
+        ),
+        ToolSpec(
+            "check_evidence",
+            CheckRequest,
+            check_evidence,
+            True,
+            "check_evidence(check, period_a, period_b, region?, product_ids?, customer_ids?): the playbook's cause "
+            'checks. check is "stock" (zero-stock weeks, stockout only if sales stopped), "returns" (return reasons '
+            'in each period), "last_orders" (needs customer_ids; did they stop ordering) or "campaigns" (campaigns '
+            "that ended between the periods). Pass the IDs that fell in decompose_change. Use this before run_sql.",
         ),
         ToolSpec(
             "run_sql",
@@ -266,18 +277,31 @@ def _digest_decomposition(result: dict[str, Any]) -> dict[str, Any]:
             for key in ("value_a", "value_b", "change", "gross_effect", "discount_effect", "refund_effect")
         },
         "columns": ["group", "change", "gross_effect", "discount_effect", "refund_effect"],
+        "signs": "All effects are on net revenue. Positive discount_effect means discounts fell. Negative "
+        "refund_effect means refunds rose.",
         "by_dimension": dimensions,
         "no_data": result["no_data"],
     }
 
 
 def _digest_sql(result: dict[str, Any]) -> dict[str, Any]:
-    return {
+    digest = {
         "columns": result["columns"],
         "rows": [[_trim_cell(cell) for cell in row] for row in result["rows"][:MAX_DIGEST_SQL_ROWS]],
         "row_count": result["row_count"],
         "no_data": result["no_data"],
     }
+    if result["row_count"] > MAX_DIGEST_SQL_ROWS:
+        # Found in a real run: a model read 20 of many rows and concluded something about all of them.
+        digest["warning"] = (
+            f"Only {MAX_DIGEST_SQL_ROWS} of {result['row_count']} rows are shown. Do not draw conclusions about the "
+            "rows not shown. Re-run the query with COUNT, SUM, MIN or MAX and GROUP BY."
+        )
+    return digest
+
+
+def _digest_check(result: dict[str, Any]) -> dict[str, Any]:
+    return {"check": result["check"], "meaning": result["meaning"], **_digest_sql(result)}
 
 
 def _digest_glossary(result: dict[str, Any]) -> dict[str, Any]:
@@ -310,6 +334,7 @@ _DIGESTERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "compare_periods": _digest_comparison,
     "decompose_change": _digest_decomposition,
     "run_sql": _digest_sql,
+    "check_evidence": _digest_check,
     "lookup_glossary": _digest_glossary,
     "get_schema": _digest_schema,
     "calc": _digest_calc,

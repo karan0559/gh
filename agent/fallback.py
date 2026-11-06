@@ -6,7 +6,7 @@ investigates comes only from earlier tool results, and a test checks this file c
 
 from __future__ import annotations
 
-import re
+import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -31,8 +31,8 @@ METRIC_LABELS = {
     "aov": "Average order value",
     "return_rate": "Return rate",
 }
-_SAFE_ID = re.compile(r"^[A-Z]+-[A-Z0-9-]+$")
 _OTHER_GROUP = "all_other"
+EVIDENCE_TOOLS = ("check_evidence", "run_sql")
 
 
 def _period_arg(period: NamedPeriod) -> dict[str, str]:
@@ -41,15 +41,6 @@ def _period_arg(period: NamedPeriod) -> dict[str, str]:
 
 def _filters_arg(entities: Entities) -> dict[str, Any]:
     return entities.filters().model_dump(exclude_none=True)
-
-
-def _in_list(values: Sequence[str]) -> str:
-    """Quote IDs for SQL. They come from tool results, so anything unexpected is dropped."""
-    return ", ".join(f"'{value}'" for value in values if _SAFE_ID.match(value))
-
-
-def _region_clause(entities: Entities, table: str) -> str:
-    return f" AND {table}.region_name = '{entities.regions[0]}'" if len(entities.regions) == 1 else ""
 
 
 def first_steps(intent: str, entities: Entities, question: str) -> list[PlannedStep]:
@@ -160,79 +151,57 @@ def _falling(call: ToolCall, dimension: str, limit: int) -> list[dict[str, Any]]
 def next_steps(intent: str, entities: Entities, calls: Sequence[ToolCall]) -> list[PlannedStep]:
     """After the breakdown, look for separate evidence of a cause for each large movement (playbook step 4)."""
     decomposition = _decomposition(calls)
-    if intent != "root_cause" or decomposition is None or any(call.tool == "run_sql" for call in calls):
+    if intent != "root_cause" or decomposition is None or entities.target is None or entities.baseline is None:
         return []
-    if entities.target is None or entities.baseline is None:
-        return []
-    return _evidence_steps(entities, decomposition)
+    # Skip only checks that already ran. An LLM may have run other queries before it failed, and those do not
+    # replace these checks.
+    ran = {_step_key(call.tool, call.args) for call in calls}
+    return [step for step in _evidence_steps(entities, decomposition) if _step_key(step.tool, step.args) not in ran]
+
+
+def _step_key(tool: str, args: dict[str, Any]) -> str:
+    return json.dumps([tool, args], sort_keys=True, default=str)
 
 
 def _evidence_steps(entities: Entities, decomposition: ToolCall) -> list[PlannedStep]:
-    target, baseline = entities.target, entities.baseline
-    assert target is not None and baseline is not None
-    steps = []
+    """The playbook's cause checks, aimed at the movements the breakdown found."""
+    assert entities.target is not None and entities.baseline is not None
+    base: dict[str, Any] = {"period_a": _period_arg(entities.baseline), "period_b": _period_arg(entities.target)}
+    if len(entities.regions) == 1:
+        base["region"] = entities.regions[0]
     products = [row["group"] for row in _falling(decomposition, "product", TOP_PRODUCTS_FOR_STOCK)]
+    by_refund = sorted(_contributions(decomposition, "product"), key=lambda row: row["refund_effect"])
+    refund_products = [row["group"] for row in by_refund[:TOP_PRODUCTS_FOR_RETURNS] if row["refund_effect"] < 0]
+    customers = [row["group"] for row in _falling(decomposition, "customer", TOP_CUSTOMERS)]
+    steps = []
     if products:
         steps.append(
             PlannedStep(
-                tool="run_sql",
-                args={
-                    "query": "SELECT i.product_id, COUNT(*) AS zero_stock_weeks, MIN(i.week_start) AS first_week, "
-                    "MAX(i.week_start) AS last_week, SUM((SELECT COUNT(*) FROM order_items oi JOIN orders o "
-                    "ON o.order_id = oi.order_id WHERE oi.product_id = i.product_id AND o.region_id = i.region_id "
-                    "AND o.status = 'completed' AND o.order_date BETWEEN i.week_start "
-                    "AND date(i.week_start, '+6 days'))) AS lines_sold_in_zero_weeks "
-                    "FROM inventory_weekly i JOIN regions r ON r.region_id = i.region_id "
-                    f"WHERE i.stock_on_hand = 0 AND i.week_start BETWEEN '{target.start}' AND '{target.end}' "
-                    f"AND i.product_id IN ({_in_list(products)}){_region_clause(entities, 'r')} GROUP BY i.product_id"
-                },
-                why="Did the products that fell run out of stock, and did sales stop in those weeks?",
+                tool="check_evidence",
+                args={**base, "check": "stock", "product_ids": products},
+                why="Did the products that fell run out of stock, with sales stopping?",
             )
         )
-    by_refund = sorted(_contributions(decomposition, "product"), key=lambda row: row["refund_effect"])[
-        :TOP_PRODUCTS_FOR_RETURNS
-    ]
-    refund_products = [row["group"] for row in by_refund if row["refund_effect"] < 0]
     if refund_products:
         steps.append(
             PlannedStep(
-                tool="run_sql",
-                args={
-                    "query": "SELECT x.product_id, x.reason, "
-                    f"SUM(CASE WHEN o.order_date BETWEEN '{baseline.start}' AND '{baseline.end}' THEN 1 ELSE 0 END) "
-                    "AS returns_a, "
-                    f"SUM(CASE WHEN o.order_date BETWEEN '{target.start}' AND '{target.end}' THEN 1 ELSE 0 END) "
-                    "AS returns_b FROM returns x JOIN orders o ON o.order_id = x.order_id "
-                    "JOIN regions r ON r.region_id = o.region_id "
-                    f"WHERE x.product_id IN ({_in_list(refund_products)}){_region_clause(entities, 'r')} "
-                    "GROUP BY x.product_id, x.reason"
-                },
+                tool="check_evidence",
+                args={**base, "check": "returns", "product_ids": refund_products},
                 why="Did return reasons change for the products with the largest refund effect?",
             )
         )
-    customers = [row["group"] for row in _falling(decomposition, "customer", TOP_CUSTOMERS)]
     if customers:
         steps.append(
             PlannedStep(
-                tool="run_sql",
-                args={
-                    "query": "SELECT customer_id, MAX(order_date) AS last_order, COUNT(*) AS orders FROM orders "
-                    f"WHERE status = 'completed' AND customer_id IN ({_in_list(customers)}) GROUP BY customer_id"
-                },
+                tool="check_evidence",
+                args={**base, "check": "last_orders", "customer_ids": customers},
                 why="Did the customers that fell stop ordering?",
             )
         )
-    region_filter = (
-        f" AND (c.region_id IS NULL OR r.region_name = '{entities.regions[0]}')" if len(entities.regions) == 1 else ""
-    )
     steps.append(
         PlannedStep(
-            tool="run_sql",
-            args={
-                "query": "SELECT c.campaign_id, c.campaign_name, c.discount_pct, c.start_date, c.end_date "
-                "FROM campaigns c LEFT JOIN regions r ON r.region_id = c.region_id "
-                f"WHERE c.end_date >= '{baseline.start}' AND c.end_date < '{target.start}'{region_filter}"
-            },
+            tool="check_evidence",
+            args={**base, "check": "campaigns"},
             why="Did a campaign end between the two periods?",
         )
     )
@@ -254,7 +223,7 @@ def _direction(value: float) -> str:
 
 def _sql_with_column(calls: Sequence[ToolCall], column: str) -> ToolCall | None:
     for call in calls:
-        if call.ok and call.tool == "run_sql" and call.result and column in call.result["columns"]:
+        if call.ok and call.tool in EVIDENCE_TOOLS and call.result and column in call.result["columns"]:
             return call
     return None
 
@@ -384,7 +353,7 @@ def _stock_findings(decomposition: ToolCall, calls: Sequence[ToolCall], explaine
     for row in _sql_rows(stock):
         product = row["product_id"]
         # Stock records can read zero while sales continue, so zero stock alone is not evidence of a stockout.
-        if product in changes and row["lines_sold_in_zero_weeks"] == 0:
+        if product in changes and row.get("stockout", int(row["lines_sold_in_zero_weeks"] == 0)) == 1:
             explained.add(product)
             findings.append(
                 Finding(
@@ -425,7 +394,7 @@ def _customer_findings(entities: Entities, decomposition: ToolCall, calls: Seque
     findings = []
     for row in _sql_rows(last_orders):
         customer = row["customer_id"]
-        stopped = row["last_order"] < entities.target.start.isoformat()
+        stopped = row.get("stopped", int(row["last_order"] < entities.target.start.isoformat())) == 1
         if stopped and customer in changes:
             findings.append(
                 Finding(

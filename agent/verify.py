@@ -71,6 +71,14 @@ class Verification(BaseModel):
     problems: list[Problem]
 
 
+_DASHES = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2212": "-"})
+
+
+def normalise(text: str) -> str:
+    """Models often write P\u201126 with a non-breaking hyphen, which would hide the ID from the checks."""
+    return text.translate(_DASHES).replace("\u202f", " ").replace("\u00a0", " ")
+
+
 def _dates_in(text: str) -> tuple[list[str], str]:
     """Return the dates in the text as ISO strings, and the text with those dates removed."""
     dates = _ISO_DATE.findall(text)
@@ -91,7 +99,7 @@ def _dates_in(text: str) -> tuple[list[str], str]:
 
 def extract_quantities(text: str) -> list[Quantity]:
     """Find the numbers a sentence states as facts. IDs, years, quarters and dates are not quantities."""
-    _, without_dates = _dates_in(text)
+    _, without_dates = _dates_in(normalise(text))
     cleaned = _NOT_A_QUANTITY.sub(" ", without_dates)
     quantities = []
     for match in _NUMBER.finditer(cleaned):
@@ -154,7 +162,7 @@ def _date_is_grounded(date: str, strings: set[str]) -> bool:
 
 
 def _check_text(location: str, text: str, numbers: Sequence[float], strings: set[str]) -> tuple[int, list[Problem]]:
-    dates, _ = _dates_in(text)
+    dates, _ = _dates_in(normalise(text))
     quantities = extract_quantities(text)
     problems = [
         Problem(location=location, kind="number", text=quantity.raw)

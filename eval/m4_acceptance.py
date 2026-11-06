@@ -1,7 +1,8 @@
 """The M4 acceptance check: ``python -m eval.m4_acceptance``. It needs a real LLM key in ``.env``.
 
 A run answered by the fixed plan fails on purpose, because this milestone must be proven with a real model. A driver
-only counts when a finding names it and also cites a separate ``run_sql`` result, so mentioning a product is not enough.
+only counts when a finding names it and also cites a separate ``check_evidence`` or ``run_sql`` result, so
+mentioning a product is not enough.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from dotenv import load_dotenv
 from agent.graph import AgentDeps, RunRecord, run_question
 from agent.llm import LLMError, provider_from_env
 from agent.run import DEFAULT_DB, new_request_id, save_run
+from agent.verify import normalise
 
 MIN_DRIVERS_FOUND = 3
 DRIVERS = {"D1 stockout": "P-26", "D2 campaign end": "C-03", "D3 lost customer": "CU-B001", "D4 returns spike": "P-16"}
@@ -37,11 +39,12 @@ class Check:
 
 def drivers_found(record: RunRecord) -> list[str]:
     """Drivers named in a finding that cites separate evidence, not just a breakdown."""
-    sql_ids = {call.evidence_id for call in record.tool_calls if call.ok and call.tool == "run_sql"}
+    evidence_tools = ("run_sql", "check_evidence")
+    sql_ids = {call.evidence_id for call in record.tool_calls if call.ok and call.tool in evidence_tools}
     found = []
     for driver, token in DRIVERS.items():
         for finding in record.response.findings:
-            if token in finding.claim and sql_ids & set(finding.evidence):
+            if token in normalise(finding.claim) and sql_ids & set(finding.evidence):
                 found.append(driver)
                 break
     return found
@@ -92,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the M4 acceptance questions with a real LLM.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     parser.add_argument("--runs-dir", type=Path, default=Path("runs/m4"))
+    parser.add_argument("--only", choices=sorted(QUESTIONS), help="Run one question, to save free-tier quota.")
     arguments = parser.parse_args(argv)
     load_dotenv()
     try:
@@ -103,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         print("No LLM key found. Add one to .env (see .env.example). This check needs a real model.", file=sys.stderr)
         return 2
     records = {}
-    for intent, question in QUESTIONS.items():
+    chosen = {arguments.only: QUESTIONS[arguments.only]} if arguments.only else QUESTIONS
+    for intent, question in chosen.items():
         print(f"Running {intent}: {question}", flush=True)
         record = run_question(question, AgentDeps(arguments.db, provider), new_request_id())
         print(f"  saved to {save_run(record, arguments.runs_dir)}", flush=True)

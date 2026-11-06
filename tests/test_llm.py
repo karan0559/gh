@@ -76,7 +76,44 @@ def test_rate_limit_waits_for_retry_after_then_succeeds():
     sleeps: list[float] = []
     reply = make_provider(lambda request: responses.pop(0), sleeps=sleeps).complete(MESSAGES, "main", 50)
     assert reply.text == '{"a": 1}'
-    assert sleeps == [7.0]
+    assert sleeps == [7.5]
+
+
+def test_groq_try_again_hint_sets_the_wait():
+    message = "Rate limit reached on tokens per minute (TPM): Limit 8000, Used 6112. Please try again in 1.234s."
+    limited = httpx.Response(429, headers={"retry-after": "1"}, json={"error": {"message": message}})
+    sleeps: list[float] = []
+    make_provider(lambda request, queue=[limited, ok_reply()]: queue.pop(0), sleeps=sleeps).complete(
+        MESSAGES, "main", 9
+    )
+    assert sleeps == [2.5]  # the 2 s floor plus margin beats the 1.234 s hint and the 1 s header
+
+
+def test_token_reset_header_in_minutes_is_honoured():
+    limited = httpx.Response(429, headers={"x-ratelimit-reset-tokens": "1m2.5s"}, json={"error": {"message": "slow"}})
+    sleeps: list[float] = []
+    make_provider(lambda request, queue=[limited, ok_reply()]: queue.pop(0), sleeps=sleeps).complete(
+        MESSAGES, "main", 9
+    )
+    assert sleeps == [63.0]
+
+
+def test_repeated_minute_limits_are_waited_out():
+    limited = httpx.Response(429, headers={"retry-after": "3"}, json={"error": {"message": "slow"}})
+    queue = [limited] * 4 + [ok_reply()]
+    sleeps: list[float] = []
+    reply = make_provider(lambda request: queue.pop(0), sleeps=sleeps).complete(MESSAGES, "main", 9)
+    assert reply.text == '{"a": 1}'
+    assert sleeps == [3.5] * 4
+
+
+def test_the_organisation_id_is_removed_from_errors():
+    message = "Rate limit reached for model in organization `org_01abcDEF` on requests per day"
+    response = httpx.Response(400, json={"error": {"message": message}})
+    with pytest.raises(LLMUnavailableError) as caught:
+        make_provider(lambda request: response).complete(MESSAGES, "main", 9)
+    assert "org_01abcDEF" not in str(caught.value)
+    assert "org_[redacted]" in str(caught.value)
 
 
 def test_a_daily_limit_wait_gives_up_instead_of_sleeping():
@@ -84,6 +121,27 @@ def test_a_daily_limit_wait_gives_up_instead_of_sleeping():
     response = httpx.Response(429, headers={"retry-after": "3600"}, json={"error": {"message": "daily limit"}})
     with pytest.raises(LLMUnavailableError, match="HTTP 429"):
         make_provider(lambda request: response, sleeps=sleeps).complete(MESSAGES, "main", 50)
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Failed to generate JSON. Please adjust your prompt.", "Tool choice is none, but model called a tool"],
+)
+def test_a_json_mode_failure_retries_once_without_json_mode(message):
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(400, json={"error": {"message": message}})
+        return ok_reply('Here: {"a": 1}')
+
+    sleeps: list[float] = []
+    reply = make_provider(handler, sleeps=sleeps).complete(MESSAGES, "main", 50)
+    assert reply.text == 'Here: {"a": 1}'
+    assert "response_format" in bodies[0]
+    assert "response_format" not in bodies[1]
     assert sleeps == []
 
 
@@ -108,7 +166,7 @@ def test_network_errors_retry_then_raise_a_typed_error():
 
     with pytest.raises(LLMUnavailableError, match="ConnectTimeout"):
         make_provider(handler).complete(MESSAGES, "main", 50)
-    assert len(calls) == 3
+    assert len(calls) == 6
 
 
 def test_the_key_never_appears_in_repr_or_errors():
