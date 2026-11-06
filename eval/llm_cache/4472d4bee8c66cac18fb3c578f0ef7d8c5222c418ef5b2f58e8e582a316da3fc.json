@@ -1,0 +1,1 @@
+{"text": "{\"intent\":\"kpi_lookup\",\"confidence\":0.95,\"metric\":\"aov\",\"region\":\"West\",\"group_by\":null,\"comparison\":null}", "provider": "groq", "model": "openai/gpt-oss-20b", "prompt_tokens": 308, "completion_tokens": 128}

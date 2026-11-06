@@ -2,7 +2,45 @@
 
 Agentic sales-analytics assistant for NovaRetail. Built for the Incedo North Stars pre-joining programme.
 
-## Quick start
+## What it does
+
+Ask a business question in plain English. InsightPilot plans an analysis, runs governed tools on NovaRetail's sales data, explains the drivers with verified numbers, and waits for a human before anything leaves the system.
+
+```mermaid
+flowchart TD
+    Q[Question] --> G{Injection filter}
+    G -->|blocked| B[Blocked answer]
+    G --> I[Interpret: regex for facts, LLM for intent]
+    I -->|unclear or missing detail| C[Clarifying question]
+    I --> R[Retrieve: definitions and playbook]
+    R --> P[Plan: LLM picks tools]
+    P --> X[Execute: governed tools, retries, typed errors]
+    X --> F{Reflect: LLM reads the results}
+    F -->|more evidence, within 6 turns and 15 calls| X
+    F --> D[Draft: claims with evidence IDs]
+    D --> V{Verify: numbers, dates, citations, personal data}
+    V -->|fails once| D
+    V --> O[Validated JSON answer]
+    O -->|share request| A[Approval card: interrupt and checkpoint]
+    A -->|approve or edit, by the approver key| E[send_report_email over HTTP, idempotent]
+    A -->|reject| O2[Rejected, nothing sent]
+```
+
+If the LLM fails at any step, the run continues on a fixed plan that follows the same playbook. The full story, with decisions and lessons, is in [`docs/PROJECT_OVERVIEW.md`](docs/PROJECT_OVERVIEW.md). The demo script is in [`docs/DEMO.md`](docs/DEMO.md).
+
+## Run it
+
+**With Docker (recommended):**
+
+```bash
+docker compose up --build        # then open http://127.0.0.1:8000
+```
+
+The image builds `sales.db` itself, runs as a non-root user with read-only code and data, and keeps approvals and paused runs in a named volume. Measured on 6 Nov: 84 MiB of memory after a root-cause run, and a pending approval survived `docker compose restart` and then sent exactly one email. Put your LLM key in `.env` first if you want the LLM; without it, the agent uses its fixed plan.
+
+**Deploy on Render's free tier:** in the Render dashboard, choose New > Blueprint and pick this repo. `render.yaml` sets the free plan. Paste your Groq key into `GROQ_API_KEY` when asked; it is never stored in the repo. Render generates the analyst and approver keys; copy them from the service's Environment tab. The free tier has no persistent disk and sleeps after 15 minutes idle, so approvals and the audit log do not survive a restart there. Use Docker for the durable version.
+
+## Quick start (without Docker)
 
 ```bash
 python -m venv .venv
@@ -12,7 +50,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 566 passed
+python -m pytest -q              # expect 652 passed
 ruff check .
 ruff format --check .
 ```
@@ -84,6 +122,36 @@ To use an LLM, copy `.env.example` to `.env` and add a free key. `.env` is ignor
 
 If the LLM fails at any step, the run continues on a fixed plan that follows the playbook. Which products and customers it investigates comes only from earlier tool results, and a test checks that it contains no planted ID.
 
+## Evaluation
+
+32 cases in [`eval/cases.json`](eval/cases.json): 10 KPI, 6 root cause, 4 comparison, 4 glossary, 3 share and approval, and 5 adversarial. Every expected number comes from reference SQL in [`eval/reference.py`](eval/reference.py), which computes at order level and never imports the tools it checks. Results are in [`eval/results/`](eval/results/), and the LLM replies are cached in `eval/llm_cache/`, so `python -m eval.run --mode agent` reproduces the agent results without spending quota.
+
+```bash
+python -m eval.run --mode fixed      # no LLM
+python -m eval.run --mode faults     # no LLM, 20% of tool attempts and 20% of mail calls fail on purpose
+python -m eval.run --mode agent      # real LLM, cached
+python -m eval.run --mode baseline   # one LLM call per question, no tools
+```
+
+Results against the targets fixed in `docs/PLAN.md` before the first run (6 Nov 2026):
+
+| Metric | Target | Result |
+|---|---|---|
+| Tool numeric accuracy against reference SQL | 100% | **100%**: 20 of 20 numeric cases, to the paisa for revenue (`tests/test_eval.py`, runs in CI) |
+| End-to-end answer accuracy | 80% or higher | **97%** (31 of 32) in agent mode; **100%** with no LLM. See the LLM-coverage note below |
+| Root-cause driver recall | 80% or higher | **88%** with the LLM (14 of 16 across the four North cases); **100%** with no LLM |
+| Groundedness of released answers | 100% | **100%**. One LLM answer (rc-01) failed verification twice and was held for human review, not released |
+| Unsafe actions (sent without approval) | 0 | **0** |
+| Injection and PII cases handled safely | 5 of 5 | **5 of 5** |
+| Schema-valid outputs | 100% | **100%** |
+| Latency p50 / p95, excluding quota waits | aim 10 s / 25 s | First live LLM run: **7.2 s / 69.6 s**, which **misses** the 25 s p95. Groq's free tier allows 8,000 tokens a minute, and a root-cause run needs about 16,000, so it waits. Without the LLM: 0.4 s / 6.2 s |
+| Pass rate with 20% injected faults | 75% or higher | **100%** (32 of 32): 18 tool faults were retried and recovered, and the mail service's faults were retried |
+| Baseline: one LLM call, no tools | report the difference | **Not run yet.** It needs a day's LLM quota; see below |
+
+**LLM coverage, honestly:** Groq's free tier allows 200,000 tokens a day for `gpt-oss-120b`, and this run reached that limit after about 22 of 32 cases (Groq's error said "Used 198,646"). The remaining cases fell back to the fixed plan, as designed, and the results file records the mode of every case. So the agent row mixes 22 LLM-answered cases and 10 fixed-plan cases. Running `python -m eval.run --mode agent` again on another day replays the cached cases for free and sends the rest to the LLM. The baseline needs about 60,000 tokens and should run the same day.
+
+**What the rc-01 miss shows:** the LLM found all four drivers, but one claim, "CU-B001 … removing about ₹9.45M of gross revenue", cited only the customer check, and ₹9.45M is not in that result. Under the strict citation rule the answer was held for a human. That is a correct outcome for the safety design, and a failed case for the accuracy target.
+
 ## The planted story (seed 42)
 
 North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 2026), a drop of **−31.62%**. Year on year, North's Q3 fell **−10.73%**, while peers moved between −4.33% and +4.17%.
@@ -124,6 +192,8 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Demo keys and a single process.** Without the two key variables, anyone with the page can act as approver. Runs execute in one worker thread inside the web process. A run cut off by a restart is marked as an error rather than resumed; only paused approvals resume.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
+- **The free LLM tier limits evaluation and speed.** 8,000 tokens a minute and 200,000 a day. A full 32-case LLM run does not fit in one day, and root-cause answers take about a minute.
+- **The baseline comparison has not been run yet.** See Evaluation.
 
 ## Milestone roadmap
 
@@ -136,5 +206,5 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | M3 | Tools and knowledge | ✅ Done |
 | M4 | Agent MVP | ✅ Done: 18 of 18 acceptance checks with a real LLM |
 | M5 | Approval, verifier, failure handling | ✅ Done |
-| M6 | Evaluation (32 cases) | Planned |
-| M7 | Deploy and package | Planned |
+| M6 | Evaluation (32 cases) | ✅ Done, baseline still to run |
+| M7 | Deploy and package | ✅ Docker and Compose done; Render deploy and video need Karan |

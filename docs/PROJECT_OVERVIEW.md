@@ -40,9 +40,9 @@ InsightPilot is an AI agent that answers business questions about sales data for
 | Invokes external tools and APIs | 8 governed tools today. The LLM API is external. A mock email service follows in M5 | ✅ Tools built; email in M5 |
 | Structured response | A Pydantic v2 `AgentResponse` that rejects unknown fields | ✅ Built |
 | Human-in-the-loop approval | LangGraph `interrupt()` with SQLite checkpoints, approver key, approval queue, audit log; the gate is enforced in the tool | ✅ Built, survives a restart |
-| Hallucination checks and evaluation | Every number, date and citation is checked against evidence, with one redraft before a human flag. A 32-case evaluation follows | ✅ Checks built; evaluation in M6 |
+| Hallucination checks and evaluation | Every number, date and citation is checked against evidence, with one redraft before a human flag. 32-case evaluation in four modes | ✅ Built; results in the README |
 | Failure handling | Typed tool errors, retries on rate limits, a fallback provider, a fixed no-LLM plan, a circuit breaker, idempotency keys, and fault injection | ✅ Built |
-| Deployment as a service | A Docker test on Render's free tier passed. The real API is not deployed yet | ⏳ M7 |
+| Deployment as a service | Docker image and Compose, tested with a restart mid-approval; Render Blueprint ready | ✅ Packaged; the live deploy needs Karan's Render login |
 
 ---
 
@@ -177,8 +177,8 @@ Karan asked whether the agent could answer questions on data he provides. It can
 |---|---|---|
 | ~~Frontend~~ | Done 6 Nov | |
 | ~~**M5**~~ | Done 6 Nov: approval, audit, mock mail service, circuit breaker, idempotency, guardrails, mutation tests | |
-| **M6** | 32 evaluation cases, a no-tools baseline, and real numbers in the README, including missed targets | 24 to 26 Nov |
-| **M7** | Docker Compose, Render deployment, demo script and backup video | 26 to 28 Nov |
+| ~~**M6**~~ | Done 6 Nov, except the baseline run, which needs a day's LLM quota | |
+| **M7** | Docker and the demo script are done. Left for Karan: the Render deploy and the backup video | by 28 Nov |
 | Stretch | Bring your own data | Only if M6 is done and M7 is on track |
 
 ### Open questions for Incedo (not yet answered)

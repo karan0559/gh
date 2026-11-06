@@ -1,0 +1,17 @@
+# Local run with durable storage: docker compose up --build, then open http://127.0.0.1:8000
+# Approvals, the audit log and paused runs live in the named volume, so they survive restarts and rebuilds.
+services:
+  insightpilot:
+    build: .
+    image: insightpilot:local
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - insightpilot-var:/app/var
+    restart: unless-stopped
+
+volumes:
+  insightpilot-var:

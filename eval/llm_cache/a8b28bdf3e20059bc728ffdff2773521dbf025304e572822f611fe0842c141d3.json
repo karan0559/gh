@@ -1,0 +1,1 @@
+{"text": "{\"intent\":\"report_share\",\"confidence\":0.9,\"metric\":\"gross_revenue\",\"region\":null,\"group_by\":\"customer\",\"comparison\":null}", "provider": "groq", "model": "openai/gpt-oss-20b", "prompt_tokens": 305, "completion_tokens": 293}

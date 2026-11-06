@@ -10,7 +10,12 @@ data/sales.db-*
 docs
 tests
 *.md
+# The glossary documents are data, not docs: the agent needs them.
+!data/glossary/*.md
 .llm_cache/
 runs/
 # app.db and checkpoints.db: requests, approvals, audit log, paused runs
 var/
+eval/llm_cache/
+eval/results/
+deploy/

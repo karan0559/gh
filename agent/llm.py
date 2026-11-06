@@ -38,7 +38,7 @@ MAX_ERROR_CHARS = 200
 # Groq refuses with HTTP 400 when JSON mode cannot parse the model's output. The prompt still asks for JSON, and
 # parse_json_object tolerates text around it, so one retry without JSON mode often succeeds.
 # gpt-oss can also try a native function call when a prompt lists tools, which Groq refuses the same way.
-JSON_MODE_FAILURES = ("Failed to generate JSON", "but model called a tool")
+JSON_MODE_FAILURES = ("Failed to generate JSON", "Failed to validate JSON", "but model called a tool")
 
 
 class LLMError(Exception):

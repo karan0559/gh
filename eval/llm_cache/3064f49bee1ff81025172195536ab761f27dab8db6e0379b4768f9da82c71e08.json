@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric step returned North net revenue for Aug 2026 as 52,119,060.65 INR, which directly answers the question.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1422, "completion_tokens": 183}

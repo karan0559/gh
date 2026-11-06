@@ -62,7 +62,6 @@ insightpilot/
 ├── .gitignore                     # ignores .venv, caches, .env, data/sales.db, .llm_cache, runs (NOT ground_truth.json)
 ├── .github/workflows/ci.yml       # ruff check, ruff format --check, generate at scale=1.0, pytest
 ├── docs/                          # AUDIT.md (5 Nov findings), PLAN.md (current roadmap)
-├── deploy/render_spike/           # throwaway M2 deploy test; M7 replaces it
 ├── agent/
 │   ├── store.py                   # app.db: requests, approvals, audit, mock mailbox; one-shot conditional updates
 │   ├── guardrails.py              # injection filter on input, personal-data check on output
@@ -81,7 +80,13 @@ insightpilot/
 ├── enterprise_mock/app.py         # mock mail service at /mock with fail_rate and latency_ms
 ├── ui/                            # index.html, app.css, app.js: no build step, no external assets, text-only rendering
 ├── eval/
-│   └── m4_acceptance.py           # real-LLM acceptance check; fails on purpose if the fixed plan answered
+│   ├── m4_acceptance.py           # real-LLM acceptance check; fails on purpose if the fixed plan answered
+│   ├── cases.py, cases.json       # the 32 cases; cases.json is rendered with reference SQL
+│   ├── reference.py               # independent order-level reference SQL; must never import tools/ or agent/
+│   ├── run.py                     # python -m eval.run --mode fixed|faults|agent|baseline
+│   ├── llm_cache/                 # COMMITTED cached LLM replies, so agent results replay for free
+│   └── results/                   # COMMITTED results per mode and summary.md
+├── Dockerfile, docker-compose.yml, render.yaml   # one container; named volume for var/; Render free plan
 ├── tools/
 │   ├── db.py                      # read-only SQLite helper, query timeout
 │   ├── errors.py, evidence.py     # typed tool errors, evidence IDs
@@ -108,7 +113,7 @@ insightpilot/
     ├── test_db.py                 # read-only helper tests
     ├── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
     └── test_llm.py, test_entities.py, test_registry.py, test_verify.py, test_agent_graph.py, test_m4_acceptance.py,
-        test_checks.py, test_api.py, test_m5_safety.py
+        test_checks.py, test_api.py, test_m5_safety.py, test_eval.py
 ```
 
 Generated (gitignored, recreate any time): `data/sales.db` (~18 MB).
@@ -124,7 +129,7 @@ pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
-python -m pytest -q            # expect 566 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m pytest -q            # expect 652 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
@@ -299,8 +304,8 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | M4 | Agent MVP | **Done** (18/18 with a real LLM) |
 | UI | FastAPI web frontend (Karan's request, 6 Nov) | **Done** |
 | M5 | Approval, verifier, failure handling | **Done** |
-| M6 | Evaluation (32 cases) | **Next** |
-| M7 | Deploy and package; submit by 28 Nov | Planned |
+| M6 | Evaluation (32 cases) | **Done** (baseline run pending quota) |
+| M7 | Deploy and package; submit by 28 Nov | **Packaging done**; Render deploy and video need Karan |
 
 ### Detail for the deterministic tools (done in M3; `docs/PLAN.md` records the scope cuts, and the eval cases moved to M6)
 

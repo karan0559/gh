@@ -1,6 +1,0 @@
-# M2 deploy test only. The agent's real dependencies join requirements.txt when M4 and M5 need them.
-fastapi==0.162.0
-uvicorn==0.54.0
-langgraph==1.2.20
-pydantic==2.14.2
-sqlglot==30.23.0

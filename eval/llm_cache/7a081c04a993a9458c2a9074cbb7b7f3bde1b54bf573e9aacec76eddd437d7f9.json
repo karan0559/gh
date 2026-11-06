@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"North net revenue declined from INR 245,136,489.41 in Q2 2026 to INR 167,633,938.29 in Q3 2026, a drop of INR 77,502,551.12 (‑31.6%).\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1472, "completion_tokens": 277}
