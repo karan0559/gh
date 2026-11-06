@@ -18,6 +18,6 @@ def test_the_smoke_test_passes_against_a_healthy_app(tmp_path, sales_db_path):
     checks = Smoke(TestClient(app), KEYS["analyst"], KEYS["approver"], timeout_s=120, sleep=lambda _: None).run(
         use_llm=False
     )
-    failed = {check.name: check.detail for check in checks if not check.passed}
+    failed = {check.name: check.detail for check in checks if check.required and not check.passed}
     assert list(failed) == ["LLM configured"]  # no provider in tests; everything else must pass
     assert len(checks) >= 18
