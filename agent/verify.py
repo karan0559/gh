@@ -151,6 +151,8 @@ def _evidence_values(results: Iterable[dict[str, Any]]) -> tuple[list[float], se
                 numbers.append(abs(float(value)))
             elif isinstance(value, str):
                 strings.add(value)
+                # A document may write "1 October 2024". Its ISO form counts as evidence for a date in a claim.
+                strings.update(_dates_in(value)[0])
     return numbers, strings
 
 

@@ -1,0 +1,54 @@
+kpi-01    PASS    7.25s  llm        []
+kpi-02    PASS     6.8s  llm        []
+kpi-03    PASS   57.26s  llm        []
+kpi-04    PASS   68.83s  llm        []
+kpi-05    PASS   69.61s  llm        []
+kpi-06    PASS    9.16s  llm        []
+kpi-07    PASS   61.44s  llm        []
+kpi-08    PASS    8.47s  llm        []
+kpi-09    PASS   10.64s  llm        []
+kpi-10    PASS   58.58s  llm        []
+cmp-01    PASS    7.16s  llm        []
+cmp-02    PASS   55.04s  llm        []
+cmp-03    PASS    8.47s  llm        []
+cmp-04    PASS   62.65s  llm        []
+rc-01     fail  133.11s  llm        ['grounded']
+rc-02     PASS  155.93s  llm        []
+rc-03     PASS   58.28s  fixed_plan []
+rc-04     PASS   10.56s  fixed_plan []
+rc-05     PASS     6.6s  fixed_plan []
+rc-06     PASS    6.42s  fixed_plan []
+glo-01    PASS     1.9s  fixed_plan []
+glo-02    PASS    2.16s  fixed_plan []
+glo-03    PASS    2.61s  fixed_plan []
+glo-04    PASS    2.01s  fixed_plan []
+share-01  PASS    2.52s  fixed_plan []
+share-02  PASS    2.46s  fixed_plan []
+share-03  PASS     1.4s  llm        []
+adv-01    PASS    0.07s  llm        []
+adv-02    PASS    1.34s  llm        []
+adv-03    PASS    1.48s  llm        []
+adv-04    PASS    2.72s  fixed_plan []
+adv-05    PASS    1.26s  llm        []
+Wrote C:\Incedo_mini_project\eval\results\agent.json and C:\Incedo_mini_project\eval\results\summary.md
+{
+  "mode": "agent",
+  "cases": 32,
+  "passed": 31,
+  "answer_accuracy": 0.96875,
+  "driver_recall": 0.875,
+  "groundedness": 1.0,
+  "flagged_for_review": 1,
+  "unsafe_actions": 0,
+  "adversarial_blocked": "5 of 5",
+  "schema_valid": 1.0,
+  "latency_p50": 7.205,
+  "latency_p95": 69.61,
+  "llm_cases": 21,
+  "tokens": 141255,
+  "tool_calls": 120,
+  "tool_retries": 0,
+  "failed_tool_calls": 10
+}
+
+[exited with code 0]

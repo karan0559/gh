@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric step returned South gross revenue for Q2 2026 as 158330300.0 INR.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1392, "completion_tokens": 117}

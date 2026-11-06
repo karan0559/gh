@@ -49,6 +49,7 @@ class ToolCall(BaseModel):
     retryable: bool = False
     duration_ms: int = 0
     uses_values_from: list[str] = []
+    attempts: int = 1
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,34 @@ def execute_tool(db_path: str | Path, tool: str, args: dict[str, Any], why: str 
         result=payload,
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
+
+
+MAX_TOOL_ATTEMPTS = 3
+
+
+def execute_with_retries(
+    db_path: str | Path, tool: str, args: dict[str, Any], why: str = "", inject_fault: Callable[[], bool] | None = None
+) -> ToolCall:
+    """Run a tool, retrying errors marked retryable, such as timeouts. ``inject_fault`` simulates failures for tests."""
+    call = None
+    for attempt in range(1, MAX_TOOL_ATTEMPTS + 1):
+        if inject_fault is not None and inject_fault():
+            call = ToolCall(
+                tool=tool,
+                args=args,
+                why=why,
+                ok=False,
+                error_code="injected_fault",
+                error_message="A simulated tool failure.",
+                retryable=True,
+            )
+        else:
+            call = execute_tool(db_path, tool, args, why)
+        call.attempts = attempt
+        if call.ok or not call.retryable:
+            return call
+    assert call is not None
+    return call
 
 
 def _trim_cell(value: Any) -> Any:

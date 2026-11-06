@@ -517,6 +517,34 @@ def test_fixed_checks_still_run_after_the_llm_ran_its_own_query(sales_db_path):
     assert "Lost customer: CU-B001" in answer
 
 
+def test_a_fallback_after_the_llm_ran_mismatched_checks_names_no_false_cause(sales_db_path):
+    """Found in the real-LLM evaluation: the model compared other quarters and ran an unfiltered campaign check,
+    then hit its daily limit. The template must not mislabel the comparison or blame another region's campaign."""
+    wrong_years = {"start": "2025-04-01", "end": "2025-06-30"}
+    opening = decision(
+        step(
+            "compare_periods",
+            {"metric": "net_revenue", "period_a": wrong_years, "period_b": Q2, "filters": {"region": "North"}},
+        ),
+        step(
+            "decompose_change",
+            {"period_a": Q2, "period_b": Q3, "filters": {"region": "North"}, "dimensions": ["product", "customer"]},
+        ),
+        step("check_evidence", {"check": "campaigns", "period_a": Q2, "period_b": Q3}),
+    )
+    provider = ScriptedLLM(
+        interpret=[json.dumps({"intent": "root_cause", "confidence": 0.9, "metric": "net_revenue"})],
+        plan=[opening],
+        reflect=[down()],
+    )
+    record = run(HEADLINE, sales_db_path, provider)
+    answer = text_of(record)
+    assert "C-03" in answer
+    assert "C-04" not in answer
+    assert "rose 5.58%" not in answer
+    assert record.response.groundedness_score == 1.0
+
+
 def test_the_llm_failing_at_draft_uses_the_template(sales_db_path):
     record = run(KPI, sales_db_path, ScriptedLLM(draft=[down()]))
     assert (record.response.mode, record.response.status) == ("fixed_plan", "answered")

@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric step returned the net revenue for the b2b segment in Q2 2026 as 19,447,325.86 INR.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1445, "completion_tokens": 170}

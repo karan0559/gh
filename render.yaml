@@ -1,13 +1,27 @@
-# Render Blueprint for the throwaway M2 deploy test (deploy/render_spike/). M7 replaces it.
+# Render Blueprint for InsightPilot. Create it from the Render dashboard: New > Blueprint > this repo.
+# Render's free plan has no persistent disk, so var/ (approvals, audit log, paused runs) is lost when the service
+# sleeps or restarts. Use docker compose locally for the durable version.
 services:
   - type: web
-    name: insightpilot-spike
+    name: insightpilot
     runtime: docker
-    # Required: without this, Render creates a new web service on a paid plan.
+    # Required: without this, Render creates the service on a paid plan.
     plan: free
     region: singapore
-    dockerfilePath: ./deploy/render_spike/Dockerfile
+    dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /health
-    # Later milestones should not rebuild this test on every push.
+    healthCheckPath: /api/health
     autoDeployTrigger: "off"
+    envVars:
+      # Set this one yourself in the dashboard. It is a secret and is never stored in the repo.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL_MAIN
+        value: openai/gpt-oss-120b
+      - key: GROQ_MODEL_FAST
+        value: openai/gpt-oss-20b
+      # Render generates random keys, so the public URL never runs on the demo keys.
+      - key: INSIGHTPILOT_ANALYST_KEY
+        generateValue: true
+      - key: INSIGHTPILOT_APPROVER_KEY
+        generateValue: true

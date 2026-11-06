@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The returned_lines (277) and total_lines (6141) for North in Q3 2026 give a return_rate of 277/6141 ≈ 0.0451 (4.51%). No further evidence is needed.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1471, "completion_tokens": 208}

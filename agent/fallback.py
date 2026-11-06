@@ -149,14 +149,41 @@ def _falling(call: ToolCall, dimension: str, limit: int) -> list[dict[str, Any]]
 
 
 def next_steps(intent: str, entities: Entities, calls: Sequence[ToolCall]) -> list[PlannedStep]:
-    """After the breakdown, look for separate evidence of a cause for each large movement (playbook step 4)."""
-    decomposition = _decomposition(calls)
-    if intent != "root_cause" or decomposition is None or entities.target is None or entities.baseline is None:
+    """Finish the playbook: first any missing comparison or breakdown, then the cause checks (step 4).
+
+    When an LLM stops partway, it may have run other comparisons than the playbook needs, or none. Found in the
+    real-LLM evaluation: South lost its seasonal verdict because the fallback only ever added cause checks.
+    """
+    if intent != "root_cause" or entities.target is None or entities.baseline is None:
         return []
-    # Skip only checks that already ran. An LLM may have run other queries before it failed, and those do not
-    # replace these checks.
     ran = {_step_key(call.tool, call.args) for call in calls}
+    missing = [
+        step
+        for step in _root_cause_opening(entities)
+        if not _covered(step, calls) and _step_key(step.tool, step.args) not in ran
+    ]
+    if missing:
+        return missing
+    decomposition = _decomposition(calls)
+    if decomposition is None:
+        return []
     return [step for step in _evidence_steps(entities, decomposition) if _step_key(step.tool, step.args) not in ran]
+
+
+def _covered(step: PlannedStep, calls: Sequence[ToolCall]) -> bool:
+    """Whether a successful call already answers this playbook step, whatever its exact arguments were."""
+    for call in calls:
+        if not (call.ok and call.result and call.tool == step.tool):
+            continue
+        same = (
+            call.result["period_a"]["start"] == step.args["period_a"]["start"]
+            and call.result["period_b"]["end"] == step.args["period_b"]["end"]
+        )
+        if call.tool == "decompose_change" and same:
+            return True
+        if call.tool == "compare_periods" and same and bool(call.result["group_by"]) == ("group_by" in step.args):
+            return True
+    return False
 
 
 def _step_key(tool: str, args: dict[str, Any]) -> str:
@@ -228,18 +255,33 @@ def _sql_with_column(calls: Sequence[ToolCall], column: str) -> ToolCall | None:
     return None
 
 
-def _sql_rows(call: ToolCall) -> list[dict[str, Any]]:
+def _sql_rows(call: ToolCall, region: str | None = None) -> list[dict[str, Any]]:
+    """Rows as dicts. With a region, rows for other regions are dropped.
+
+    Found in a real-LLM evaluation run: the model ran the campaign check without a region, and the template then
+    named another region's campaign as a cause of North's fall.
+    """
     assert call.result is not None
-    return [dict(zip(call.result["columns"], row)) for row in call.result["rows"]]
+    rows = [dict(zip(call.result["columns"], row)) for row in call.result["rows"]]
+    if region and "region" in call.result["columns"]:
+        rows = [row for row in rows if row["region"] in (region, "all")]
+    return rows
 
 
-def _comparison(calls: Sequence[ToolCall], period_a: NamedPeriod | None, grouped: bool) -> ToolCall | None:
-    if period_a is None:
+def _comparison(
+    calls: Sequence[ToolCall], period_a: NamedPeriod | None, period_b: NamedPeriod | None, grouped: bool | None
+) -> ToolCall | None:
+    """The comparison of exactly these two periods. Matching on the first period alone once picked up a
+    comparison of different quarters that an LLM had run, and mislabelled it."""
+    if period_a is None or period_b is None:
         return None
     for call in calls:
         if call.ok and call.tool == "compare_periods" and call.result:
-            same_start = call.result["period_a"]["start"] == period_a.start.isoformat()
-            if same_start and bool(call.result["group_by"]) == grouped:
+            same_periods = (
+                call.result["period_a"]["start"] == period_a.start.isoformat()
+                and call.result["period_b"]["end"] == period_b.end.isoformat()
+            )
+            if same_periods and (grouped is None or bool(call.result["group_by"]) == grouped):
                 return call
     return None
 
@@ -263,7 +305,7 @@ def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Fin
     region = entities.regions[0] if len(entities.regions) == 1 else None
     assert entities.target is not None and entities.baseline is not None
     findings = []
-    peers = _comparison(calls, entities.baseline, grouped=True)
+    peers = _comparison(calls, entities.baseline, entities.target, grouped=True)
     if peers and peers.evidence_id:
         row = _region_row(peers, region)
         if row["pct_change"] is not None:
@@ -283,7 +325,7 @@ def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Fin
                 f"{item['group']} {_direction(item['change'])} {_percent(item['pct_change'])}" for item in others
             )
             findings.append(Finding(claim=f"Over the same periods, {changes}.", evidence=[peers.evidence_id]))
-    seasonal = _comparison(calls, entities.last_year_baseline, grouped=False)
+    seasonal = _comparison(calls, entities.last_year_baseline, entities.last_year_target, grouped=False)
     if seasonal and seasonal.evidence_id and seasonal.result and seasonal.result["total"]["pct_change"] is not None:
         total = seasonal.result["total"]
         findings.append(
@@ -294,7 +336,7 @@ def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Fin
                 evidence=[seasonal.evidence_id],
             )
         )
-    yearly = _comparison(calls, entities.last_year_target, grouped=True)
+    yearly = _comparison(calls, entities.last_year_target, entities.target, grouped=True)
     if yearly and yearly.evidence_id:
         row = _region_row(yearly, region)
         if row["pct_change"] is not None:
@@ -311,9 +353,9 @@ def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Fin
 def _seasonal_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding | None:
     """Seasonal means it moved the same way last year and is about level with last year (playbook step 1)."""
     region = entities.regions[0] if len(entities.regions) == 1 else None
-    peers = _comparison(calls, entities.baseline, grouped=True)
-    seasonal = _comparison(calls, entities.last_year_baseline, grouped=False)
-    yearly = _comparison(calls, entities.last_year_target, grouped=True)
+    peers = _comparison(calls, entities.baseline, entities.target, grouped=True)
+    seasonal = _comparison(calls, entities.last_year_baseline, entities.last_year_target, grouped=False)
+    yearly = _comparison(calls, entities.last_year_target, entities.target, grouped=True)
     if not (peers and seasonal and yearly and peers.evidence_id and seasonal.evidence_id and yearly.evidence_id):
         return None
     now, before = _region_row(peers, region), seasonal.result["total"]
@@ -344,13 +386,15 @@ def _bridge_finding(decomposition: ToolCall) -> Finding:
     )
 
 
-def _stock_findings(decomposition: ToolCall, calls: Sequence[ToolCall], explained: set[str]) -> list[Finding]:
+def _stock_findings(
+    decomposition: ToolCall, calls: Sequence[ToolCall], explained: set[str], region: str | None
+) -> list[Finding]:
     stock = _sql_with_column(calls, "zero_stock_weeks")
     if stock is None or stock.evidence_id is None or decomposition.evidence_id is None:
         return []
     changes = {row["group"]: row for row in _contributions(decomposition, "product")}
     findings = []
-    for row in _sql_rows(stock):
+    for row in _sql_rows(stock, region):
         product = row["product_id"]
         # Stock records can read zero while sales continue, so zero stock alone is not evidence of a stockout.
         if product in changes and row.get("stockout", int(row["lines_sold_in_zero_weeks"] == 0)) == 1:
@@ -381,7 +425,7 @@ def _campaign_findings(entities: Entities, decomposition: ToolCall, calls: Seque
             "caused.",
             evidence=[campaigns.evidence_id, decomposition.evidence_id],
         )
-        for row in _sql_rows(campaigns)
+        for row in _sql_rows(campaigns, entities.regions[0] if len(entities.regions) == 1 else None)
     ]
 
 
@@ -406,13 +450,15 @@ def _customer_findings(entities: Entities, decomposition: ToolCall, calls: Seque
     return findings
 
 
-def _return_findings(decomposition: ToolCall, calls: Sequence[ToolCall], explained: set[str]) -> list[Finding]:
+def _return_findings(
+    decomposition: ToolCall, calls: Sequence[ToolCall], explained: set[str], region: str | None
+) -> list[Finding]:
     returns = _sql_with_column(calls, "returns_b")
     if returns is None or returns.evidence_id is None or decomposition.evidence_id is None:
         return []
     changes = {row["group"]: row for row in _contributions(decomposition, "product")}
     findings = []
-    for row in _sql_rows(returns):
+    for row in _sql_rows(returns, region):
         spiked = row["returns_b"] >= MIN_RETURNS_FOR_SPIKE and row["returns_b"] >= RETURN_SPIKE_RATIO * row["returns_a"]
         product = row["product_id"]
         if spiked and product in changes:
@@ -442,6 +488,7 @@ def _unexplained_finding(decomposition: ToolCall, explained: set[str]) -> Findin
 
 def _root_cause_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft:
     decomposition = _decomposition(calls)
+    region = entities.regions[0] if len(entities.regions) == 1 else None
     findings = _context_findings(entities, calls)
     seasonal = _seasonal_finding(entities, calls)
     if seasonal:
@@ -451,10 +498,10 @@ def _root_cause_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft:
         findings.append(_bridge_finding(decomposition))
         explained: set[str] = set()
         causes = [
-            *_stock_findings(decomposition, calls, explained),
+            *_stock_findings(decomposition, calls, explained, region),
             *_campaign_findings(entities, decomposition, calls),
             *_customer_findings(entities, decomposition, calls),
-            *_return_findings(decomposition, calls, explained),
+            *_return_findings(decomposition, calls, explained, region),
         ]
         findings += causes
         unexplained = _unexplained_finding(decomposition, explained)
@@ -514,7 +561,7 @@ def _kpi_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
 
 
 def _comparison_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
-    call = _first_ok(calls, "compare_periods")
+    call = _comparison(calls, entities.baseline, entities.target, None) or _first_ok(calls, "compare_periods")
     if call is None or entities.target is None or entities.baseline is None:
         return None
     assert call.result is not None and call.evidence_id is not None

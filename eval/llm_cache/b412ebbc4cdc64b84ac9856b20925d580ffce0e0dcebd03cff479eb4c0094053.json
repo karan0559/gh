@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric tool returned net revenue for FY2025 as 2,384,974,961.05 INR with an additional unassigned amount of 1,850,951.93 INR. Summing these gives a total net revenue of 2,386,825,912.98 INR for FY2025.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1299, "completion_tokens": 269}

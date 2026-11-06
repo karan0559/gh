@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric step returned North net revenue for Q3 2026 as 167633938.29 INR.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1426, "completion_tokens": 157}

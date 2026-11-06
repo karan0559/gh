@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import operator
+import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -33,7 +34,7 @@ from agent.entities import (
 )
 from agent.guardrails import injection_reason, personal_data_in
 from agent.llm import LLMError, LLMProvider, TokenUsage, ask_json
-from agent.registry import ToolCall, execute_tool, schema_hint
+from agent.registry import ToolCall, execute_tool, execute_with_retries, schema_hint
 from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, PlannedStep, UsageSummary
 from agent.store import AppStore
 from agent.verify import Problem, Verification, verify_draft
@@ -92,6 +93,8 @@ class AgentDeps:
     store: AppStore | None = None
     send_email: Callable[[str], dict[str, Any]] | None = None
     requested_by: str = "analyst"
+    fault_rate: float = 0.0  # share of tool attempts that fail on purpose, for the failure-injection evaluation
+    fault_seed: int = 0
 
 
 def _usage_update(tally: TokenUsage) -> dict[str, int]:
@@ -334,7 +337,7 @@ class AgentNodes:
             if len(new_calls) >= budget:
                 break
             seen.add(_call_key(step.tool, step.args))
-            call = execute_tool(self.deps.db_path, step.tool, step.args, step.why)
+            call = execute_with_retries(self.deps.db_path, step.tool, step.args, step.why, self._injector(state, step))
             call.uses_values_from = _values_from_earlier_results(step.args, state["question"], earlier + new_calls)
             new_calls.append(call)
         return {
@@ -344,6 +347,13 @@ class AgentNodes:
             "trace": [_execute_trace(call) for call in new_calls]
             + ([{"node": "execute", "skipped_repeats": skipped}] if skipped else []),
         }
+
+    def _injector(self, state: AgentState, step: PlannedStep) -> Callable[[], bool] | None:
+        """A seeded fault source per call, so a failure-injection run is reproducible."""
+        if not self.deps.fault_rate:
+            return None
+        rng = random.Random(f"{self.deps.fault_seed}|{state['request_id']}|{_call_key(step.tool, step.args)}")
+        return lambda: rng.random() < self.deps.fault_rate
 
     def reflect(self, state: AgentState) -> dict[str, Any]:
         """Code enforces the limits. Within them, the LLM reads the results and decides what, if anything, is next."""
@@ -596,6 +606,8 @@ def _execute_trace(call: ToolCall) -> dict[str, Any]:
         "evidence_id": call.evidence_id,
         "duration_ms": call.duration_ms,
     }
+    if call.attempts > 1:
+        entry["attempts"] = call.attempts
     if call.uses_values_from:
         entry["uses_values_from"] = call.uses_values_from
     if not call.ok:

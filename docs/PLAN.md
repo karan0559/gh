@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov M5 is done. Karan asked for a web frontend, now built (`python -m api`), and for a look at answering questions on his own data. See `docs/PROJECT_OVERVIEW.md`.**
+**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov M5 and M6 are done, apart from the baseline run. M7's packaging is done; the Render deploy and demo video need Karan. See `docs/PROJECT_OVERVIEW.md`.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -211,6 +211,14 @@ Decisions made during the build:
 
 **Acceptance criteria:** `python -m eval.run` produces a results file, and the README reports real numbers, including any missed targets. Targets are not changed after seeing results.
 
+**Status, 6 Nov: done, except the baseline.** Results are in the README's Evaluation section and `eval/results/`. Every target is met except p95 latency with the LLM, which was 69.6 s against an aim of 25 s, because of the free tier's per-minute token limit. The daily token limit (200K, confirmed by Groq) stopped the LLM after about 22 of 32 cases, and the rest ran on the fixed plan and are labelled as such. The baseline needs another day's quota.
+
+Running the evaluation found four real bugs, each now fixed and tested:
+- My own reference SQL double-counted refunds on orders that repeat a product (₹455,787.89 on one case). The tool was right.
+- The verifier rejected a correct date that a document wrote as "1 October 2024".
+- When the LLM stopped partway, the fallback mislabelled a comparison of other quarters as last year's change.
+- The fallback named another region's campaign as a cause, and dropped South's seasonal verdict.
+
 ### M7: Deploy and package (3.5 h)
 
 **Deliverables**
@@ -219,6 +227,8 @@ Decisions made during the build:
 - README with architecture diagram, setup, results and Known Limits.
 - Demo script and a recorded backup video.
 - Rehearsal of section 7.
+
+**Status, 6 Nov: packaging done; the live deploy and the video need Karan.** The `Dockerfile` builds `sales.db` at build time and runs as a non-root user. Measured: an 84 MiB container after a root-cause run, and a pending approval survived `docker compose restart` and sent one email. `render.yaml` now describes the real service, with generated API keys and the Groq key entered in the dashboard. The throwaway M2 deploy test was removed. `docs/DEMO.md` is the 5-minute demo script.
 
 **Acceptance criteria**
 - A fresh clone followed by `docker compose up` answers a question.
