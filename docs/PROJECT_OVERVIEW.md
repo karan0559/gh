@@ -39,9 +39,9 @@ InsightPilot is an AI agent that answers business questions about sales data for
 | Retrieves enterprise knowledge | 12 glossary, policy and playbook documents, searched with SQLite FTS5 | ✅ Built |
 | Invokes external tools and APIs | 8 governed tools today. The LLM API is external. A mock email service follows in M5 | ✅ Tools built; email in M5 |
 | Structured response | A Pydantic v2 `AgentResponse` that rejects unknown fields | ✅ Built |
-| Human-in-the-loop approval | LangGraph `interrupt()`, checkpoints and an approval API | ⏳ M5 |
+| Human-in-the-loop approval | LangGraph `interrupt()` with SQLite checkpoints, approver key, approval queue, audit log; the gate is enforced in the tool | ✅ Built, survives a restart |
 | Hallucination checks and evaluation | Every number, date and citation is checked against evidence, with one redraft before a human flag. A 32-case evaluation follows | ✅ Checks built; evaluation in M6 |
-| Failure handling | Typed tool errors, retries on rate limits, a fallback provider, and a fixed no-LLM plan | ✅ Partly built; circuit breaker and idempotency in M5 |
+| Failure handling | Typed tool errors, retries on rate limits, a fallback provider, a fixed no-LLM plan, a circuit breaker, idempotency keys, and fault injection | ✅ Built |
 | Deployment as a service | A Docker test on Render's free tier passed. The real API is not deployed yet | ⏳ M7 |
 
 ---
@@ -176,7 +176,7 @@ Karan asked whether the agent could answer questions on data he provides. It can
 | Milestone | What | Target dates |
 |---|---|---|
 | ~~Frontend~~ | Done 6 Nov | |
-| **M5** | Approval with `interrupt()` and checkpoints, the rest of the API, an audit table, mutation tests, circuit breaker, idempotency keys, and a mock email service | 22 to 24 Nov |
+| ~~**M5**~~ | Done 6 Nov: approval, audit, mock mail service, circuit breaker, idempotency, guardrails, mutation tests | |
 | **M6** | 32 evaluation cases, a no-tools baseline, and real numbers in the README, including missed targets | 24 to 26 Nov |
 | **M7** | Docker Compose, Render deployment, demo script and backup video | 26 to 28 Nov |
 | Stretch | Bring your own data | Only if M6 is done and M7 is on track |

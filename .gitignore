@@ -16,3 +16,5 @@ app.db
 # Saved runs and LLM replies. M6 commits a chosen subset for reproducible evaluation.
 .llm_cache/
 runs/
+# app.db and checkpoints.db: requests, approvals, audit log, paused runs
+var/

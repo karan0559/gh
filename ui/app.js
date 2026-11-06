@@ -32,7 +32,9 @@ const TOOL_ICONS = {
 };
 
 const $ = (id) => document.getElementById(id);
+const auth = { role: "analyst", keys: null };  // keys come from /api/config only in demo mode
 let current = null;      // the finished run being shown
+let currentJob = null;   // the request being shown, for refreshing a pending approval
 let pollTimer = null;
 let clockTimer = null;
 const history = [];
@@ -84,8 +86,9 @@ function recall(key) {
 /* ---------- API ---------- */
 
 async function api(path, options = {}) {
+  const key = auth.keys ? auth.keys[auth.role] : sessionKey();
   const response = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(key ? { "X-API-Key": key } : {}) },
     ...options,
   });
   const body = await response.json().catch(() => ({}));
@@ -113,6 +116,9 @@ async function loadConfig() {
       `Data: NovaRetail synthetic sales, ${config.data_range.start} to ${config.data_range.end}. ` +
       "Amounts are in INR. Fiscal year = calendar year.";
     renderExamples(config.examples);
+    auth.keys = config.demo_keys;
+    if (!auth.keys && !sessionKey()) askForKey();
+    setRole(recall("insightpilot-role") || "analyst");
   } catch (error) {
     $("provider").textContent = "Service unavailable";
     $("provider").className = "pill pill-warn";
@@ -191,13 +197,14 @@ function poll(requestId) {
     try {
       const job = await api(`/api/requests/${encodeURIComponent(requestId)}`);
       renderStepper(job.trace);
-      if (job.status === "running") {
+      if (job.status === "running" && !job.result) {
         pollTimer = setTimeout(tick, POLL_MS);
         return;
       }
       pollTimer = null;
       if (job.status === "error") return finishWithError(job.error || "The run failed.");
       finish(job);
+      if (job.status !== "done") watchApproval(requestId);
     } catch (error) {
       pollTimer = null;
       finishWithError(error.message);
@@ -222,6 +229,7 @@ function finishWithError(message) {
 
 function finish(job) {
   stopWorking();
+  currentJob = job.request_id;
   current = job.result;
   current.elapsed = job.elapsed_seconds;
   $("run-question").textContent = job.question;
@@ -283,6 +291,7 @@ function renderRun(run) {
     assumptions.append(el("ul", {}, response.assumptions.map((item) => el("li", { text: item }))));
   }
 
+  renderActions(response);
   renderStats(response, run);
   renderFindings(response, run);
   renderTrace(run.trace, run);
@@ -638,6 +647,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const params = new URLSearchParams(window.location.search);
   loadConfig().then(() => {
     if (params.get("llm") === "0") $("use-llm").checked = false;
+    if (params.get("role") && auth.keys) setRole(params.get("role"));
+    if (["approvals", "audit"].includes(params.get("view"))) showView(params.get("view"));
     const question = params.get("q");
     const requestId = params.get("id");
     if (requestId) {
@@ -647,4 +658,202 @@ document.addEventListener("DOMContentLoaded", () => {
       $("question").value = question.slice(0, 500); autosize(); submit();
     }
   });
+});
+
+/* ---------- M5: roles, actions, approvals and audit ---------- */
+
+function sessionKey() {
+  try { return sessionStorage.getItem("insightpilot-key"); } catch (_) { return null; }
+}
+
+function askForKey() {
+  const key = window.prompt("Enter your InsightPilot API key (analyst or approver):");
+  if (!key) return;
+  try { sessionStorage.setItem("insightpilot-key", key.trim()); } catch (_) { /* blocked */ }
+  api("/api/login", { method: "POST", body: JSON.stringify({ key: key.trim() }) })
+    .then((body) => setRole(body.role))
+    .catch(() => window.alert("That key was not recognised."));
+}
+
+function setRole(role) {
+  auth.role = role === "approver" ? "approver" : "analyst";
+  store("insightpilot-role", auth.role);
+  for (const button of document.querySelectorAll(".seg")) button.classList.toggle("active", button.dataset.role === auth.role);
+  if (current) renderActions(current.response);
+  refreshPendingCount();
+  const active = document.querySelector(".view-link.active");
+  if (active && active.dataset.view !== "ask") showView(active.dataset.view);
+}
+
+let approvalTimer = null;
+function watchApproval(requestId) {
+  clearTimeout(approvalTimer);
+  approvalTimer = setTimeout(async () => {
+    if (currentJob !== requestId) return;
+    try {
+      const job = await api(`/api/requests/${encodeURIComponent(requestId)}`);
+      if (job.result) {
+        current = { ...job.result, elapsed: job.elapsed_seconds };
+        renderActions(current.response);
+        if (job.status === "done") { renderRun(current); refreshPendingCount(); return; }
+      }
+      if (job.status !== "error") watchApproval(requestId);
+    } catch (_) { watchApproval(requestId); }
+  }, 2500);
+}
+
+const ACTION_TEXT = {
+  pending_approval: ["Waiting for approval", "pending"],
+  sent: ["Email sent", "sent"],
+  rejected: ["Rejected by the approver", "rejected"],
+  failed: ["Not sent", "failed"],
+  not_available: ["Not sent", "failed"],
+  not_sent: ["Not sent", "failed"],
+};
+
+function renderActions(response) {
+  const box = clear($("actions"));
+  for (const action of response.actions || []) {
+    const [title, kind] = ACTION_TEXT[action.status] || [action.status, ""];
+    const card = el("div", { className: `action-card ${kind}` }, [
+      el("div", { className: "action-title", text: `✉ send_report_email · ${title}` }),
+      el("p", { className: "action-detail", text: action.detail || "" }),
+    ]);
+    if (action.status === "pending_approval" && action.approval_id) card.append(approvalControls(action.approval_id, true));
+    box.append(card);
+  }
+}
+
+function approvalControls(approvalId, compact) {
+  const row = el("div", { className: "action-buttons" });
+  if (auth.role !== "approver") {
+    row.append(el("span", { className: "approval-meta", text: "Switch to Approver to decide. Analysts cannot approve." }));
+    return row;
+  }
+  const reason = el("input", { className: "input", attrs: { placeholder: "Reason (optional)", maxlength: "500" } });
+  const recipients = el("input", { className: "input", attrs: { placeholder: "New recipients, comma separated" } });
+  recipients.hidden = true;
+  const send = (body) => decideApproval(approvalId, body, row);
+  row.append(
+    el("button", { className: "button button-good", type: "button", text: "Approve and send", onClick: () => send({ action: "approve", reason: reason.value || null }) }),
+    el("button", {
+      className: "button", type: "button", text: "Edit recipients",
+      onClick: async () => {
+        if (recipients.hidden) { recipients.hidden = false; recipients.focus(); return; }
+        const approval = (await api("/api/approvals")).find((item) => item.approval_id === approvalId);
+        const to = recipients.value.split(",").map((item) => item.trim()).filter(Boolean);
+        send({ action: "edit", args: { ...approval.proposed_args, to }, reason: reason.value || null });
+      },
+    }),
+    el("button", { className: "button button-bad", type: "button", text: "Reject", onClick: () => send({ action: "reject", reason: reason.value || null }) }),
+    recipients,
+    reason,
+  );
+  return row;
+}
+
+async function decideApproval(approvalId, body, row) {
+  for (const button of row.querySelectorAll("button")) button.disabled = true;
+  try {
+    const decided = await api(`/api/approvals/${encodeURIComponent(approvalId)}`, { method: "POST", body: JSON.stringify(body) });
+    row.replaceChildren(el("span", { className: "approval-meta", text: `Recorded: ${decided.status}${decided.edited ? " (edited)" : ""}. The agent is resuming…` }));
+    if (currentJob === decided.request_id) watchApproval(decided.request_id);
+    setTimeout(() => { refreshPendingCount(); if (!$("view-approvals").hidden) loadApprovals(); }, 1500);
+  } catch (error) {
+    row.replaceChildren(el("span", { className: "policy", text: error.message }));
+  }
+}
+
+async function refreshPendingCount() {
+  try {
+    const pending = await api("/api/approvals?status=pending");
+    const badge = $("pending-count");
+    badge.hidden = pending.length === 0;
+    badge.textContent = pending.length;
+  } catch (_) { /* not signed in yet */ }
+}
+
+function showView(name) {
+  for (const link of document.querySelectorAll(".view-link")) link.classList.toggle("active", link.dataset.view === name);
+  $("view-ask").hidden = name !== "ask";
+  $("view-approvals").hidden = name !== "approvals";
+  $("view-audit").hidden = name !== "audit";
+  if (name === "approvals") loadApprovals();
+  if (name === "audit") loadAudit();
+}
+
+async function loadApprovals() {
+  const list = clear($("approval-list"));
+  try {
+    const approvals = await api("/api/approvals");
+    if (!approvals.length) list.append(el("p", { className: "notice", text: "No approvals yet. Ask the agent to email a report to see one here." }));
+    for (const approval of approvals) list.append(approvalCard(approval));
+    const box = clear($("outbox"));
+    const emails = await (await fetch("/mock/email/outbox")).json();
+    if (!emails.length) box.append(el("p", { className: "notice", text: "No emails sent yet." }));
+    for (const email of emails) {
+      box.append(el("div", { className: "approval" }, [
+        el("div", { className: "approval-head" }, [
+          el("strong", { text: email.subject }),
+          el("span", { className: "approval-meta", text: `${email.message_id} · ${email.sent_at}` }),
+        ]),
+        el("p", { className: "action-detail", text: `To ${email.to.join(", ")} · idempotency key ${email.idempotency_key}` }),
+      ]));
+    }
+  } catch (error) {
+    list.append(el("p", { className: "policy", text: error.message }));
+  }
+}
+
+function approvalCard(approval) {
+  const args = approval.final_args || approval.proposed_args;
+  const statusBadge = { pending: "badge-warn", approved: "badge-good", rejected: "badge-bad" }[approval.status] || "";
+  const card = el("article", { className: "approval" }, [
+    el("div", { className: "approval-head" }, [
+      el("div", {}, [
+        el("strong", { text: `${approval.tool} · ${approval.approval_id}` }),
+        el("div", { className: "approval-meta", text: `Request ${approval.request_id} · asked by ${approval.requested_by} · ${approval.created_at}` }),
+      ]),
+      el("span", { className: `badge ${statusBadge}`, text: approval.status + (approval.edited ? " (edited)" : "") }),
+    ]),
+    el("div", { className: "email-preview" }, [
+      el("dl", {}, [el("dt", { text: "To" }), el("dd", { text: args.to.join(", ") }), el("dt", { text: "Subject" }), el("dd", { text: args.subject })]),
+      el("pre", { className: "email-body", text: args.body }),
+    ]),
+  ]);
+  for (const problem of approval.policy || []) card.append(el("div", { className: "policy", text: `Policy: ${problem}` }));
+  if (approval.status === "pending") card.append(approvalControls(approval.approval_id, false));
+  if (approval.decided_by) {
+    const outcome = approval.execution ? ` · sent as ${approval.execution.message_id}` : "";
+    card.append(el("p", { className: "approval-meta", text: `Decided by ${approval.decided_by} at ${approval.decided_at}${approval.reason ? `: “${approval.reason}”` : ""}${outcome}` }));
+  }
+  return card;
+}
+
+async function loadAudit() {
+  const box = clear($("audit-list"));
+  if (auth.role !== "approver") {
+    box.append(el("p", { className: "notice", text: "The audit log is visible to the approver. Switch to Approver to see it." }));
+    return;
+  }
+  try {
+    const rows = await api("/api/audit");
+    box.append(table(
+      ["at", "actor", "event", "request", "approval", "detail"],
+      rows.map((row) => [row.at, row.actor, row.event, row.request_id || "—", row.approval_id || "—", JSON.stringify(row.detail)]),
+    ));
+  } catch (error) {
+    box.append(el("p", { className: "policy", text: error.message }));
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  for (const button of document.querySelectorAll(".seg")) {
+    button.addEventListener("click", () => {
+      if (!auth.keys) { askForKey(); return; }
+      setRole(button.dataset.role);
+    });
+  }
+  for (const link of document.querySelectorAll(".view-link")) link.addEventListener("click", () => showView(link.dataset.view));
+  setInterval(refreshPendingCount, 15000);
 });

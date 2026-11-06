@@ -55,7 +55,11 @@ python -m data.estimate_drivers --write
 python -m api          # then open http://127.0.0.1:8000
 ```
 
-Ask a question, watch the agent's steps live, and click any evidence chip to see the exact tool result and SQL behind a claim. The "Use LLM" switch runs the same question with the fixed plan instead. Links such as `/?q=What+is+net+revenue%3F` ask a question on load, and `/?id=<request id>` reopens a finished run. The page uses no external scripts, fonts or styles, and inserts tool results only as text, never as HTML. Runs are kept in memory, so restarting the server forgets them.
+Ask a question, watch the agent's steps live, and click any evidence chip to see the exact tool result and SQL behind a claim. The "Use LLM" switch runs the same question with the fixed plan instead. Links such as `/?q=What+is+net+revenue%3F` ask a question on load, and `/?id=<request id>` reopens a finished run. The page uses no external scripts, fonts or styles, and inserts tool results only as text, never as HTML. Requests, approvals and the audit log are stored in `var/app.db`, and paused runs in `var/checkpoints.db`, so an approval survives a restart.
+
+**Roles.** Two API keys, set as `INSIGHTPILOT_ANALYST_KEY` and `INSIGHTPILOT_APPROVER_KEY`. Without them the app uses demo keys (`analyst-demo`, `approver-demo`) and the page lets you switch roles freely, which is fine on a laptop and wrong on a shared server.
+
+**Sharing needs approval.** Ask "Email the North Q3 2026 revenue drop analysis to cfo@novaretail.example". The agent answers, proposes the email and pauses. Only the approver key can approve, edit or reject it, never on its own request. The tool sends only the arguments stored in the approved record, and the approval ID is the idempotency key, so one approval sends one email. Recipients outside `novaretail.example` are flagged and refused by the tool even after approval. The mail service is a mock at `/mock`, called over HTTP, and `POST /mock/config {"fail_rate": 0.2, "latency_ms": 500}` injects faults.
 
 ## Ask the agent
 
@@ -115,6 +119,9 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Real-LLM results so far are single runs.** On 6 Nov, `gpt-oss-120b` found 3 of the 4 drivers. It ran the campaign check but left C-03 out of its answer. M6 measures this properly over 32 cases.
 - **The free tier is slow.** Groq's free tier allows 8,000 tokens a minute and counts `max_tokens` up front. A root-cause run uses about 16,000 tokens and takes 1 to 1.5 minutes, because it waits out the limit.
 - **Tool timeouts are a fixed 5 s.** On a heavily loaded laptop, metric queries can exceed it and return a timeout error instead of data.
+- **Number checks cannot tell which thing a number belongs to.** "West fell 11.46%" passes when 11.46% is South's real figure. Mutation tests count these coincidences separately: they are a minority of mutations, but they are real.
+- **Pattern guardrails are a second layer only.** The injection filter matches phrases, and the personal-data check matches email and Indian phone formats. Both are easy to get around. The real defences are that no tool can read `orders.notes`, PII columns are blocked, and sending needs a human.
+- **Demo keys and a single process.** Without the two key variables, anyone with the page can act as approver. Runs execute in one worker thread inside the web process. A run cut off by a restart is marked as an error rather than resumed; only paused approvals resume.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 
@@ -128,6 +135,6 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | M2 | Safe repo and true data, plus a Render deploy test | ✅ Done |
 | M3 | Tools and knowledge | ✅ Done |
 | M4 | Agent MVP | ✅ Done: 18 of 18 acceptance checks with a real LLM |
-| M5 | Approval, verifier, failure handling | Planned |
+| M5 | Approval, verifier, failure handling | ✅ Done |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package | Planned |

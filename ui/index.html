@@ -19,6 +19,10 @@
     </div>
     <div class="topbar-right">
       <span id="provider" class="pill pill-muted" title="LLM provider">Connecting…</span>
+      <div class="segmented" role="group" aria-label="Signed in as">
+        <button type="button" data-role="analyst" class="seg active">Analyst</button>
+        <button type="button" data-role="approver" class="seg">Approver</button>
+      </div>
       <label class="toggle" title="Turn off to use the fixed plan with no LLM">
         <input type="checkbox" id="use-llm" checked>
         <span class="toggle-track"><span class="toggle-thumb"></span></span>
@@ -32,6 +36,11 @@
 
   <div class="layout">
     <aside class="sidebar" aria-label="Example questions and history">
+      <nav class="views" aria-label="Views">
+        <button type="button" class="view-link active" data-view="ask">Ask</button>
+        <button type="button" class="view-link" data-view="approvals">Approvals <span id="pending-count" class="count" hidden>0</span></button>
+        <button type="button" class="view-link" data-view="audit">Audit log</button>
+      </nav>
       <section>
         <h2 class="side-title">Try a question</h2>
         <div id="examples" class="examples"></div>
@@ -44,6 +53,7 @@
     </aside>
 
     <main class="main">
+      <div id="view-ask">
       <form id="ask-form" class="ask" autocomplete="off">
         <label for="question" class="visually-hidden">Your question</label>
         <textarea id="question" rows="1" maxlength="500" placeholder="Ask about revenue, orders, returns or policies, e.g. Why did North net revenue drop in Q3 2026?"></textarea>
@@ -101,6 +111,7 @@
           <p id="summary" class="summary"></p>
           <div id="clarify" class="callout" hidden></div>
           <div id="assumptions" class="assumptions" hidden></div>
+          <div id="actions"></div>
           <dl id="stats" class="stats"></dl>
         </article>
 
@@ -112,6 +123,24 @@
         <section id="tab-findings" class="tab-panel"></section>
         <section id="tab-trace" class="tab-panel" hidden></section>
         <section id="tab-tools" class="tab-panel" hidden></section>
+      </section>
+      </div>
+      <section id="view-approvals" class="side-view" hidden>
+        <div class="view-head">
+          <h1>Approvals</h1>
+          <p class="lede">High-risk actions wait here for a human. Only the approver key can decide, never on its own request, and each decision is recorded in the audit log.</p>
+        </div>
+        <div id="approval-list" class="stack"></div>
+        <h2 class="side-heading">Sent emails <span class="muted">(mock mail service outbox)</span></h2>
+        <div id="outbox" class="stack"></div>
+      </section>
+
+      <section id="view-audit" class="side-view" hidden>
+        <div class="view-head">
+          <h1>Audit log</h1>
+          <p class="lede">Every request, approval decision and send, newest first. Visible to the approver.</p>
+        </div>
+        <div id="audit-list"></div>
       </section>
     </main>
   </div>

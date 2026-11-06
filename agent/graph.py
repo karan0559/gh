@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from agent import fallback, prompts
@@ -22,16 +24,22 @@ from agent.entities import (
     Entities,
     classify_by_rules,
     extract_entities,
+    is_share_request,
     merge_classification,
     missing_entity_question,
     outside_data,
     resolve_periods,
+    share_analysis_intent,
 )
+from agent.guardrails import injection_reason, personal_data_in
 from agent.llm import LLMError, LLMProvider, TokenUsage, ask_json
 from agent.registry import ToolCall, execute_tool, schema_hint
 from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, PlannedStep, UsageSummary
+from agent.store import AppStore
 from agent.verify import Problem, Verification, verify_draft
 from data.config import END_DATE, START_DATE
+from tools.email import SendEmailArgs, policy_problems
+from tools.errors import ToolError
 
 MAX_ITERATIONS = 6
 MAX_TOOL_CALLS = 15
@@ -69,12 +77,21 @@ class AgentState(TypedDict, total=False):
     response: dict[str, Any]
     trace: Annotated[list[dict[str, Any]], operator.add]
     usage: Annotated[dict[str, int], _add_usage]
+    requested_intent: str
+    share_to: list[str]
+    approval_id: str
+    decision: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class AgentDeps:
+    """What the graph needs from outside. Without a store, a share request stops at a proposal and sends nothing."""
+
     db_path: Path
     provider: LLMProvider | None = None
+    store: AppStore | None = None
+    send_email: Callable[[str], dict[str, Any]] | None = None
+    requested_by: str = "analyst"
 
 
 def _usage_update(tally: TokenUsage) -> dict[str, int]:
@@ -131,6 +148,17 @@ class AgentNodes:
     def interpret(self, state: AgentState) -> dict[str, Any]:
         question = state["question"]
         entities = extract_entities(question)
+        blocked = injection_reason(question)
+        if blocked:
+            return {
+                "intent": "unknown",
+                "confidence": 1.0,
+                "entities": entities.model_dump(mode="json"),
+                "early_answer": {"status": "blocked", "summary": f"This request was not run. {blocked}"},
+                "trace": [
+                    {"node": "interpret", "intent": "blocked", "confidence": 1.0, "entities": {}, "note": blocked}
+                ],
+            }
         tally = TokenUsage()
         mode, note = state["mode"], ""
         classification = classify_by_rules(question, entities)
@@ -147,8 +175,28 @@ class AgentNodes:
                 )
             except LLMError as error:
                 mode, note = "fixed_plan", f"LLM unavailable, using fixed plan: {error}"
+        requested_intent = classification.intent
+        share = classification.intent == "report_share" or is_share_request(question)
+        if share:
+            # Run the analysis first, then propose sending it. The send itself waits for a human.
+            requested_intent = "report_share"
+            classification = classification.model_copy(
+                update={
+                    "intent": share_analysis_intent(question, entities),
+                    "confidence": max(classification.confidence, 0.6),
+                }
+            )
+            if entities.metric is None:
+                entities = entities.model_copy(
+                    update={
+                        "metric": "net_revenue",
+                        "assumptions": [*entities.assumptions, "No metric was named, so the report uses net revenue."],
+                    }
+                )
         resolved = resolve_periods(merge_classification(entities, classification))
         update: dict[str, Any] = {
+            "requested_intent": requested_intent,
+            "share_to": resolved.emails if share else [],
             "mode": mode,
             "intent": classification.intent,
             "confidence": classification.confidence,
@@ -164,18 +212,17 @@ class AgentNodes:
                 }
             ],
         }
-        early = self._early_answer(classification, resolved)
+        early = self._early_answer(classification, resolved, share)
         return {**update, "early_answer": early} if early else update
 
     @staticmethod
-    def _early_answer(classification: Classification, entities: Entities) -> dict[str, Any] | None:
-        """Answers that need no tools. No send can happen in M4, because no tool here can send anything."""
-        if classification.intent == "report_share":
+    def _early_answer(classification: Classification, entities: Entities, share: bool) -> dict[str, Any] | None:
+        """Answers that need no tools."""
+        if share and not entities.emails:
             return {
-                "status": "not_supported",
-                "summary": "Sharing or scheduling reports needs human approval, which is not built yet. "
-                "Nothing was sent.",
-                "actions": [Action(tool="send_report_email", status="not_available").model_dump()],
+                "status": "needs_clarification",
+                "summary": "I can prepare this report, but I need to know who should receive it.",
+                "clarifying_question": "Which email address should the report go to?",
             }
         if classification.intent == "unknown" or classification.confidence < MIN_CONFIDENCE:
             return {
@@ -208,7 +255,7 @@ class AgentNodes:
         response = AgentResponse(
             request_id=state["request_id"],
             question=state["question"],
-            intent=state["intent"],  # type: ignore[arg-type]
+            intent=state.get("requested_intent") or state["intent"],  # type: ignore[arg-type]
             confidence=state["confidence"],
             groundedness_score=1.0,
             mode=state["mode"],  # type: ignore[arg-type]
@@ -389,7 +436,14 @@ class AgentNodes:
         }
 
     def verify(self, state: AgentState) -> dict[str, Any]:
-        result = verify_draft(Draft.model_validate(state["draft"]), _calls(state))
+        draft = Draft.model_validate(state["draft"])
+        result = verify_draft(draft, _calls(state))
+        text = " ".join([draft.summary, *(finding.claim for finding in draft.findings)])
+        leaked = personal_data_in(text, allowed={address.lower() for address in state.get("share_to", [])})
+        if leaked:
+            # Policy: no personal data in answers. This fails verification like a wrong number does.
+            extra = [Problem(location="answer", kind="pii", text=value) for value in leaked]
+            result = result.model_copy(update={"passed": False, "problems": [*result.problems, *extra]})
         return {
             "verification": result.model_dump(mode="json"),
             "trace": [
@@ -410,7 +464,7 @@ class AgentNodes:
         response = AgentResponse(
             request_id=state["request_id"],
             question=state["question"],
-            intent=state["intent"],  # type: ignore[arg-type]
+            intent=state.get("requested_intent") or state["intent"],  # type: ignore[arg-type]
             status=state["draft_status"],  # type: ignore[arg-type]
             summary=draft.summary,
             findings=draft.findings,
@@ -429,6 +483,93 @@ class AgentNodes:
                 {"node": "respond", "status": response.status, "needs_human_review": response.needs_human_review}
             ],
         }
+
+    def propose_action(self, state: AgentState) -> dict[str, Any]:
+        """Turn a share request into an approval card. Nothing is sent here."""
+        response = AgentResponse.model_validate(state["response"])
+        if response.status != "answered":
+            action = Action(tool="send_report_email", status="not_sent", detail="There is no answer to send.")
+            return _with_action(response, action, {"node": "propose_action", "status": "not_sent"})
+        args = _email_args(state, response)
+        policy = policy_problems(args.to)
+        if self.deps.store is None:
+            detail = "Approval needs the web app (python -m api). Nothing was sent."
+            action = Action(tool="send_report_email", status="not_available", detail=detail)
+            return _with_action(response, action, {"node": "propose_action", "status": "not_available"})
+        approval = self.deps.store.create_approval(
+            state["request_id"], "send_report_email", args.model_dump(), policy, self.deps.requested_by
+        )
+        self.deps.store.audit(
+            "agent", "approval_requested", state["request_id"], approval.approval_id, {"to": args.to, "policy": policy}
+        )
+        detail = " ".join(policy) if policy else "Waiting for an approver."
+        action = Action(
+            tool="send_report_email", status="pending_approval", approval_id=approval.approval_id, detail=detail
+        )
+        entry = {
+            "node": "propose_action",
+            "status": "pending_approval",
+            "approval_id": approval.approval_id,
+            "to": args.to,
+        }
+        if policy:
+            entry["policy"] = policy
+        return {**_with_action(response, action, entry), "approval_id": approval.approval_id}
+
+    def approval_gate(self, state: AgentState) -> dict[str, Any]:
+        """Pause here. The state is checkpointed, so the run survives a restart while it waits for a human."""
+        decision = interrupt({"approval_id": state["approval_id"], "tool": "send_report_email"})
+        return {"decision": decision, "trace": [{"node": "approval", "decision": decision.get("action")}]}
+
+    def execute_action(self, state: AgentState) -> dict[str, Any]:
+        """Act on the recorded decision. The tool checks the approval record again, so this cannot bypass it."""
+        response = AgentResponse.model_validate(state["response"])
+        approval_id = state["approval_id"]
+        approval = self.deps.store.get_approval(approval_id) if self.deps.store else None
+        if approval is None or approval.status == "rejected":
+            reason = approval.reason if approval and approval.reason else "No reason given."
+            action = Action(tool="send_report_email", status="rejected", approval_id=approval_id, detail=reason)
+            return _with_action(response, action, {"node": "execute_action", "status": "rejected"})
+        try:
+            result = self.deps.send_email(approval_id) if self.deps.send_email else None
+            if result is None:
+                raise ToolError("No mail service is configured.", "not_configured")
+        except ToolError as error:
+            self.deps.store.audit("agent", "email_failed", state["request_id"], approval_id, {"code": error.code})
+            action = Action(
+                tool="send_report_email",
+                status="failed",
+                approval_id=approval_id,
+                detail=f"{error.code}: {error.message}",
+            )
+            return _with_action(response, action, {"node": "execute_action", "status": "failed", "error": error.code})
+        self.deps.store.audit("agent", "email_sent", state["request_id"], approval_id, result)
+        detail = f"Sent to {', '.join(result['to'])} (message {result['message_id']})."
+        action = Action(tool="send_report_email", status="sent", approval_id=approval_id, detail=detail)
+        entry = {
+            "node": "execute_action",
+            "status": "sent",
+            "message_id": result["message_id"],
+            "attempts": result["attempts"],
+        }
+        return _with_action(response, action, entry)
+
+
+def _with_action(response: AgentResponse, action: Action, trace_entry: dict[str, Any]) -> dict[str, Any]:
+    updated = response.model_copy(update={"actions": [action]})
+    return {"response": updated.model_dump(mode="json"), "trace": [trace_entry]}
+
+
+def _email_args(state: AgentState, response: AgentResponse) -> SendEmailArgs:
+    lines = [response.summary, ""]
+    lines += [f"{index}. {finding.claim}" for index, finding in enumerate(response.findings, 1)]
+    lines += [
+        "",
+        f"Prepared by InsightPilot, request {response.request_id}. Every figure is traceable to a tool result.",
+    ]
+    return SendEmailArgs(
+        to=state["share_to"], subject=f"NovaRetail analysis: {state['question'][:150]}", body="\n".join(lines)
+    )
 
 
 def _trace_entities(entities: Entities) -> dict[str, Any]:
@@ -525,16 +666,41 @@ def _route_after_plan(state: AgentState) -> str:
     return "execute" if state.get("pending_steps") else "draft"
 
 
+def _route_after_respond(state: AgentState) -> str:
+    return "propose_action" if state.get("share_to") else END
+
+
+def _route_after_proposal(state: AgentState) -> str:
+    return "approval_gate" if state.get("approval_id") else END
+
+
 def _route_after_verify(state: AgentState) -> str:
     passed = state["verification"]["passed"]
     can_retry = state["mode"] == "llm" and state.get("draft_attempts", 0) < MAX_DRAFT_ATTEMPTS
     return "respond" if passed or not can_retry else "draft"
 
 
-def build_graph(deps: AgentDeps) -> Any:
+NODES = (
+    "interpret",
+    "respond_early",
+    "retrieve",
+    "plan",
+    "execute",
+    "reflect",
+    "draft",
+    "verify",
+    "respond",
+    "propose_action",
+    "approval_gate",
+    "execute_action",
+)
+
+
+def build_graph(deps: AgentDeps, checkpointer: Any = None) -> Any:
+    """Compile the graph. A checkpointer is required for the approval pause; tests and the CLI use memory."""
     nodes = AgentNodes(deps)
     graph = StateGraph(AgentState)
-    for name in ("interpret", "respond_early", "retrieve", "plan", "execute", "reflect", "draft", "verify", "respond"):
+    for name in NODES:
         graph.add_node(name, getattr(nodes, name))
     graph.add_edge(START, "interpret")
     graph.add_conditional_edges("interpret", _route_after_interpret, ["respond_early", "retrieve"])
@@ -545,8 +711,11 @@ def build_graph(deps: AgentDeps) -> Any:
     graph.add_conditional_edges("reflect", _route_after_plan, ["execute", "draft"])
     graph.add_edge("draft", "verify")
     graph.add_conditional_edges("verify", _route_after_verify, ["respond", "draft"])
-    graph.add_edge("respond", END)
-    return graph.compile()
+    graph.add_conditional_edges("respond", _route_after_respond, ["propose_action", END])
+    graph.add_conditional_edges("propose_action", _route_after_proposal, ["approval_gate", END])
+    graph.add_edge("approval_gate", "execute_action")
+    graph.add_edge("execute_action", END)
+    return graph.compile(checkpointer=checkpointer if checkpointer is not None else InMemorySaver())
 
 
 class RunRecord(BaseModel):
@@ -555,6 +724,7 @@ class RunRecord(BaseModel):
     response: AgentResponse
     trace: list[dict[str, Any]]
     tool_calls: list[ToolCall]
+    awaiting_approval: bool = False
 
 
 def _initial_state(question: str, deps: AgentDeps, request_id: str) -> AgentState:
@@ -570,18 +740,50 @@ def _initial_state(question: str, deps: AgentDeps, request_id: str) -> AgentStat
     }
 
 
+def _config(request_id: str) -> dict[str, Any]:
+    return {"recursion_limit": 60, "configurable": {"thread_id": request_id}}
+
+
+def _record(graph: Any, request_id: str) -> RunRecord:
+    snapshot = graph.get_state(_config(request_id))
+    values = snapshot.values
+    return RunRecord(
+        response=values["response"],
+        trace=values["trace"],
+        tool_calls=values["tool_calls"],
+        awaiting_approval=bool(snapshot.next),
+    )
+
+
+def _drive(graph: Any, graph_input: Any, request_id: str, on_step: Callable[[list[dict[str, Any]]], None]) -> RunRecord:
+    for state in graph.stream(graph_input, _config(request_id), stream_mode="values"):
+        on_step(list(state.get("trace", [])))
+    return _record(graph, request_id)
+
+
 def run_question(question: str, deps: AgentDeps, request_id: str) -> RunRecord:
-    final = build_graph(deps).invoke(_initial_state(question, deps, request_id), {"recursion_limit": 60})
-    return RunRecord(response=final["response"], trace=final["trace"], tool_calls=final["tool_calls"])
+    graph = build_graph(deps)
+    graph.invoke(_initial_state(question, deps, request_id), _config(request_id))
+    return _record(graph, request_id)
 
 
 def stream_question(
-    question: str, deps: AgentDeps, request_id: str, on_step: Callable[[list[dict[str, Any]]], None]
+    question: str,
+    deps: AgentDeps,
+    request_id: str,
+    on_step: Callable[[list[dict[str, Any]]], None],
+    checkpointer: Any = None,
 ) -> RunRecord:
-    """Run the graph, reporting the trace after every step, so a page can show the agent working live."""
-    final: dict[str, Any] = {}
-    initial = _initial_state(question, deps, request_id)
-    for state in build_graph(deps).stream(initial, {"recursion_limit": 60}, stream_mode="values"):
-        final = state
-        on_step(list(state.get("trace", [])))
-    return RunRecord(response=final["response"], trace=final["trace"], tool_calls=final["tool_calls"])
+    """Run the graph, reporting the trace after every step. Stops early, paused, if an action needs approval."""
+    return _drive(build_graph(deps, checkpointer), _initial_state(question, deps, request_id), request_id, on_step)
+
+
+def resume_question(
+    deps: AgentDeps,
+    request_id: str,
+    decision: dict[str, Any],
+    checkpointer: Any,
+    on_step: Callable[[list[dict[str, Any]]], None] = lambda trace: None,
+) -> RunRecord:
+    """Continue a paused run from its checkpoint, which may have been saved before a restart."""
+    return _drive(build_graph(deps, checkpointer), Command(resume=decision), request_id, on_step)

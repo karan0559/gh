@@ -311,3 +311,41 @@ td.flag { color: var(--good); font-weight: 700; }
   .brand-sub, #provider { display: none; }
   .ask textarea { font-size: 15px; }
 }
+
+/* M5: roles, actions, approvals, audit */
+.segmented { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 2px; }
+.seg { border: 0; background: transparent; padding: 5px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--text-3); cursor: pointer; }
+.seg.active { background: var(--surface); color: var(--accent); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+.views { display: flex; flex-direction: column; gap: 2px; }
+.view-link { display: flex; align-items: center; justify-content: space-between; border: 0; background: transparent; text-align: left; padding: 9px 10px; border-radius: 10px; font-weight: 600; font-size: 14px; color: var(--text-2); cursor: pointer; }
+.view-link:hover { background: var(--surface-2); color: var(--text); }
+.view-link.active { background: var(--accent-soft); color: var(--accent); }
+.count { min-width: 22px; text-align: center; padding: 1px 7px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 12px; }
+.side-view { display: flex; flex-direction: column; gap: 14px; }
+.view-head h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+.view-head .lede { margin: 0; font-size: 15px; }
+.side-heading { font-size: 15px; margin: 18px 0 0; }
+.muted { color: var(--text-3); font-weight: 400; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.action-card { margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--surface-2); }
+.action-card.pending { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); background: var(--warn-soft); }
+.action-card.sent { border-color: color-mix(in srgb, var(--good) 45%, var(--border)); background: var(--good-soft); }
+.action-card.rejected, .action-card.failed { border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); background: var(--bad-soft); }
+.action-title { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.action-detail { margin: 6px 0 0; color: var(--text-2); font-size: 14px; }
+.action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.button { height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font-weight: 600; cursor: pointer; }
+.button:hover { border-color: var(--text-3); }
+.button-good { background: var(--good); border-color: var(--good); color: #fff; }
+.button-bad { color: var(--bad); }
+.input { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); min-width: 260px; flex: 1; }
+.approval { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
+.approval-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.approval-meta { font-size: 12.5px; color: var(--text-3); }
+.email-preview { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.email-preview dl { margin: 0; padding: 10px 12px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13.5px; background: var(--surface-2); }
+.email-preview dt { color: var(--text-3); }
+.email-preview dd { margin: 0; overflow-wrap: anywhere; }
+.email-body { margin: 0; padding: 12px; white-space: pre-wrap; font-size: 13.5px; max-height: 220px; overflow: auto; color: var(--text-2); }
+.policy { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13.5px; font-weight: 600; }
+.notice { padding: 12px 14px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); font-size: 14px; }

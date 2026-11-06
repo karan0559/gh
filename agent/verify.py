@@ -56,6 +56,7 @@ class Quantity(BaseModel):
     raw: str
     value: float
     is_percent: bool
+    precision: float = Field(description="Half a unit of the last digit written, e.g. 0.005M for ₹245.14M.")
 
 
 class Problem(BaseModel):
@@ -106,7 +107,16 @@ def extract_quantities(text: str) -> list[Quantity]:
         unit = (match[2] or "").lower()
         number = float(match[1].replace(",", ""))
         is_percent = unit in ("%", "percent")
-        quantities.append(Quantity(raw=match[0].strip(), value=number * _SCALES.get(unit, 1.0), is_percent=is_percent))
+        scale = _SCALES.get(unit, 1.0)
+        decimals = len(match[1].split(".")[1]) if "." in match[1] else 0
+        quantities.append(
+            Quantity(
+                raw=match[0].strip(),
+                value=number * scale,
+                is_percent=is_percent,
+                precision=0.5 * 10**-decimals * scale,
+            )
+        )
     return quantities
 
 
@@ -144,17 +154,23 @@ def _evidence_values(results: Iterable[dict[str, Any]]) -> tuple[list[float], se
     return numbers, strings
 
 
-def _close(claimed: float, actual: float) -> bool:
+def _close(quantity: Quantity, actual: float) -> bool:
+    """Within 0.5%, and also equal to the evidence when rounded the way the sentence wrote it.
+
+    The second rule was added after mutation tests: 0.5% of ₹245.14M is ₹1.2M, so ₹246.14M passed. Now ₹245.14M must
+    be within ₹0.005M, while '₹110M' may still stand for 110.02M.
+    """
     if actual == 0:
-        return claimed == 0
-    return abs(claimed - actual) <= NUMERIC_TOLERANCE * actual
+        return quantity.value == 0
+    allowed = min(NUMERIC_TOLERANCE * actual, quantity.precision * (1 + 1e-9))
+    return abs(quantity.value - actual) <= allowed
 
 
 def number_is_grounded(quantity: Quantity, numbers: Sequence[float]) -> bool:
     """Signs are ignored, because a sentence says 'fell 5%' for -5. A percentage may also be a stored fraction."""
-    if any(_close(quantity.value, number) for number in numbers):
+    if any(_close(quantity, number) for number in numbers):
         return True
-    return quantity.is_percent and any(_close(quantity.value, number * 100) for number in numbers)
+    return quantity.is_percent and any(_close(quantity, number * 100) for number in numbers)
 
 
 def _date_is_grounded(date: str, strings: set[str]) -> bool:
