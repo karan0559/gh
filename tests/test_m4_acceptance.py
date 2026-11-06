@@ -56,6 +56,15 @@ def test_naming_a_product_without_separate_evidence_does_not_count(fixed_record)
     assert drivers_found(fixed_record.model_copy(update={"response": weak})) == []
 
 
+def test_a_driver_written_with_a_unicode_hyphen_still_counts(fixed_record):
+    findings = [
+        finding.model_copy(update={"claim": finding.claim.replace("P-26", "P\u201126")})
+        for finding in fixed_record.response.findings
+    ]
+    response = fixed_record.response.model_copy(update={"findings": findings})
+    assert "D1 stockout" in drivers_found(fixed_record.model_copy(update={"response": response}))
+
+
 def test_a_run_flagged_for_review_fails(fixed_record):
     llm_run = as_llm_run(fixed_record)
     flagged = llm_run.response.model_copy(update={"needs_human_review": True})

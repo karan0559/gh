@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2 and M3 are done. M4's code is complete, and it closes after a real-LLM run, which needs Karan's free key in `.env`.**
+**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov Karan asked for a professional web frontend next, and for a look at answering questions on his own data. See `docs/PROJECT_OVERVIEW.md`.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -147,7 +147,9 @@ No LLM is used in this milestone.
 
 **Risks:** LangGraph on Python 3.13 is unverified, so check first and pin the Docker image to whichever version works. The free LLM may also handle tool selection poorly, in which case the fixed-plan fallback carries the demo and that weakness gets documented.
 
-**Status, 5 Nov: code complete, not closed.** The three acceptance criteria need a real LLM, and no key exists yet, so they have not been met. Run `python -m eval.m4_acceptance` once `.env` has a key. What has been run so far is the fixed plan on real data, and a scripted LLM on every model-dependent path. A scripted LLM proves the graph handles what a model might return. It says nothing about how well a real model chooses tools.
+**Status, 6 Nov: done.** `python -m eval.m4_acceptance` passed 18 of 18 checks with Groq `openai/gpt-oss-120b`. On the root-cause question the model found 3 of the 4 drivers (it missed C-03), every number passed verification, and evidence checks used products and customers from the breakdown. The trace is saved in `docs/sample_runs/`. This is a single run, not a measurement. M6 measures it over 32 cases.
+
+It took five real runs to get there. With only `run_sql`, the model found 0 of 4 drivers in three runs, because its queries were too coarse: it summed stock over a quarter, listed 20 of many rows, and searched for campaigns active in Q3 rather than ones that ended. **So the playbook's four cause checks became one governed tool, `check_evidence`** (`tools/checks.py`), and the fixed plan uses the same tool. The model still decides which check to run and on which IDs. This raises the tool count from 8 to 9, counting `send_report_email` in M5. Other fixes from real runs: wait for the time in Groq's "try again in X s" (8K tokens a minute is now confirmed by Groq's own error), retry without JSON mode when Groq rejects the model's JSON or a native tool call, normalise Unicode hyphens in IDs, and accept periods written as `start..end`.
 
 Decisions made during the build:
 - **One LLM call per loop, not two.** Reflect reads the results and also chooses the next steps, so the graph goes from reflect straight back to execute. It is still LLM reflection, so this is not cut 6. An 8K tokens-per-minute limit, if that is what applies, makes a separate plan call too costly. Reflect uses the main model for now, not the small one section 6 suggests, because it now writes tool arguments too. Review this after the first real run.

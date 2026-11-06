@@ -27,11 +27,18 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_CACHE_DIR = Path(".llm_cache")
 REQUEST_TIMEOUT_SECONDS = 30.0
-MAX_ATTEMPTS = 3
+# Groq's free tier allows 8K tokens a minute and counts max_tokens up front, so one root-cause run can hit
+# the limit several times. Each wait is short, and a refused request uses no tokens.
+MAX_ATTEMPTS = 6
+RETRY_MARGIN_SECONDS = 0.5
 DEFAULT_RETRY_WAIT_SECONDS = 2.0
 # A per-minute limit clears within a minute. A longer wait means a daily limit, so give up and fall back.
 MAX_RETRY_WAIT_SECONDS = 65.0
 MAX_ERROR_CHARS = 200
+# Groq refuses with HTTP 400 when JSON mode cannot parse the model's output. The prompt still asks for JSON, and
+# parse_json_object tolerates text around it, so one retry without JSON mode often succeeds.
+# gpt-oss can also try a native function call when a prompt lists tools, which Groq refuses the same way.
+JSON_MODE_FAILURES = ("Failed to generate JSON", "but model called a tool")
 
 
 class LLMError(Exception):
@@ -101,6 +108,10 @@ class OpenAICompatibleProvider:
             wait, failure, reply = self._attempt(client, body)
             if reply is not None:
                 return reply
+            json_failed = any(text in failure for text in JSON_MODE_FAILURES)
+            if json_failed and "response_format" in body and attempt < MAX_ATTEMPTS:
+                body = {key: value for key, value in body.items() if key != "response_format"}
+                continue
             if wait is None or wait > MAX_RETRY_WAIT_SECONDS or attempt == MAX_ATTEMPTS:
                 break
             self.sleep(wait)
@@ -140,14 +151,41 @@ class OpenAICompatibleProvider:
             message = str(response.json()["error"]["message"])
         except (ValueError, KeyError, TypeError):
             message = "no error message"
-        return message.replace(self.api_key, "[redacted]")[:MAX_ERROR_CHARS]
+        # Traces may be committed for evaluation, so drop the account's organisation ID as well as the key.
+        message = _ORGANISATION.sub("org_[redacted]", message.replace(self.api_key, "[redacted]"))
+        return message[:MAX_ERROR_CHARS]
+
+
+_DURATION = re.compile(r"(?:(\d+)m)?(\d+(?:\.\d+)?)s\b")
+_TRY_AGAIN = re.compile(r"try again in ((?:\d+m)?\d+(?:\.\d+)?s)", re.I)
+_ORGANISATION = re.compile(r"\borg_[A-Za-z0-9]+")
+
+
+def _seconds(text: str) -> float | None:
+    """Read '7.66s' or '1m2.5s', the format Groq uses."""
+    match = _DURATION.fullmatch(text.strip())
+    if match is None:
+        return None
+    return int(match[1] or 0) * 60 + float(match[2])
 
 
 def _retry_after_seconds(response: httpx.Response) -> float:
+    """The longest wait any of Groq's hints asks for: the Retry-After header, the token reset, or the message."""
+    waits = [DEFAULT_RETRY_WAIT_SECONDS]
     try:
-        return float(response.headers["retry-after"])
+        waits.append(float(response.headers["retry-after"]))
     except (KeyError, ValueError):
-        return DEFAULT_RETRY_WAIT_SECONDS
+        pass
+    reset = _seconds(response.headers.get("x-ratelimit-reset-tokens", ""))
+    if reset is not None:
+        waits.append(reset)
+    try:
+        hint = _TRY_AGAIN.search(str(response.json()["error"]["message"]))
+    except (ValueError, KeyError, TypeError):
+        hint = None
+    if hint is not None:
+        waits.append(_seconds(hint[1]) or 0.0)
+    return max(waits) + RETRY_MARGIN_SECONDS
 
 
 @dataclass

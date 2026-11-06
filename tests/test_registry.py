@@ -17,6 +17,7 @@ def test_the_tool_list_is_fixed_and_has_no_write_tool_yet():
         "compute_metric",
         "compare_periods",
         "decompose_change",
+        "check_evidence",
         "run_sql",
         "calc",
     }
@@ -65,6 +66,7 @@ def test_every_tool_has_a_digest(sales_db_path):
         ("compare_periods", {"metric": "net_revenue", "period_a": Q2, "period_b": Q3, "group_by": "region"}),
         ("decompose_change", {"period_a": Q2, "period_b": Q3, "dimensions": ["channel"]}),
         ("run_sql", {"query": "SELECT region_name FROM regions"}),
+        ("check_evidence", {"check": "campaigns", "period_a": Q2, "period_b": Q3}),
         ("lookup_glossary", {"term": "net revenue"}),
         ("calc", {"expression": "1 + 1"}),
         ("get_schema", {"table": "regions"}),
@@ -86,6 +88,15 @@ def test_digests_trim_long_results_and_say_how_many_rows_exist(sales_db_path):
     digest = json.loads(digest_call(call))
     assert len(digest["rows"]) == MAX_DIGEST_ROWS
     assert digest["rows_total"] == 30
+
+
+def test_a_cut_off_sql_digest_warns_the_model(sales_db_path):
+    digest = json.loads(digest_call(execute_tool(sales_db_path, "run_sql", {"query": "SELECT order_id FROM orders"})))
+    assert "Only 20 of 200 rows" in digest["warning"]
+    small = json.loads(
+        digest_call(execute_tool(sales_db_path, "run_sql", {"query": "SELECT region_name FROM regions"}))
+    )
+    assert "warning" not in small
 
 
 def test_digest_of_a_failure_keeps_the_error_for_the_planner(sales_db_path):

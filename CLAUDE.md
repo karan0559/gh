@@ -45,8 +45,9 @@ It must also be a strong resume project for SDE-1 and ML/AI roles.
 
 `docs/PLAN.md` (approved 5 Nov 2026) is the current roadmap and overrides older scope in this file where they
 differ. `docs/AUDIT.md` explains why. Milestone 1 (data foundation) is complete. The data story was corrected in
-M2 of the new plan, so the drivers now match the data. M3 is done. M4's code is complete, but its acceptance
-criteria need a real LLM run (`python -m eval.m4_acceptance`), so M4 is not closed yet.
+M2 of the new plan, so the drivers now match the data. M3 and M4 are done: M4 passed 18 of 18 acceptance
+checks with a real LLM on 6 Nov. Next, at Karan's request: a FastAPI web frontend. `docs/PROJECT_OVERVIEW.md`
+is the one-page story of the project.
 
 ### Files that exist today
 
@@ -82,6 +83,7 @@ insightpilot/
 │   ├── sql_guard.py               # run_sql: parser checks, SQLite authorizer, row limit, timeout
 │   ├── schema.py                  # get_schema and the column access policy
 │   ├── glossary.py                # lookup_glossary (FTS5, keyword fallback)
+│   ├── checks.py                  # check_evidence: stockouts, return reasons, last orders, ended campaigns
 │   └── calc.py                    # arithmetic without eval
 ├── data/
 │   ├── __init__.py
@@ -97,7 +99,8 @@ insightpilot/
     ├── test_data_generation.py    # expectations loaded from ground_truth.json; includes driver materiality tests
     ├── test_db.py                 # read-only helper tests
     ├── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
-    └── test_llm.py, test_entities.py, test_registry.py, test_verify.py, test_agent_graph.py, test_m4_acceptance.py
+    └── test_llm.py, test_entities.py, test_registry.py, test_verify.py, test_agent_graph.py, test_m4_acceptance.py,
+        test_checks.py
 ```
 
 Generated (gitignored, recreate any time): `data/sales.db` (~18 MB).
@@ -113,7 +116,7 @@ pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
-python -m pytest -q            # expect 531 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m pytest -q            # expect 555 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
@@ -284,7 +287,8 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | 1 | Data foundation (generator, ground truth, tests) | **Done** |
 | M2 | Safe repo and true data, plus a Render deploy test | **Done** |
 | M3 | Tools and knowledge | **Done** |
-| M4 | Agent MVP | **Code complete; real-LLM acceptance check pending** |
+| M4 | Agent MVP | **Done** (18/18 with a real LLM) |
+| UI | FastAPI web frontend (Karan's request, 6 Nov) | **Next** |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package; submit by 28 Nov | Planned |

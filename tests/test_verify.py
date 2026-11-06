@@ -175,6 +175,12 @@ def test_ids_periods_and_dates_are_not_quantities(text):
     assert extract_quantities(text) == []
 
 
+def test_unicode_hyphens_in_ids_are_not_read_as_numbers():
+    """Found in a real run: gpt-oss wrote P\u201121 with a non-breaking hyphen."""
+    assert extract_quantities("P\u201121, P\u201116 and CU\u2011B001") == []
+    assert check("It ended on 2026\u201106\u201130.").passed
+
+
 def test_scale_words_are_applied_only_to_whole_words():
     assert extract_quantities("₹5M")[0].value == 5_000_000
     assert extract_quantities("5 months")[0].value == 5

@@ -12,7 +12,14 @@ Intent = Literal["kpi_lookup", "root_cause", "comparison", "definition", "report
 Region = Literal["North", "South", "East", "West"]
 Comparison = Literal["previous_period", "year_on_year"]
 ToolName = Literal[
-    "get_schema", "lookup_glossary", "compute_metric", "compare_periods", "decompose_change", "run_sql", "calc"
+    "get_schema",
+    "lookup_glossary",
+    "compute_metric",
+    "compare_periods",
+    "decompose_change",
+    "check_evidence",
+    "run_sql",
+    "calc",
 ]
 ResponseStatus = Literal["answered", "needs_clarification", "no_data", "not_supported"]
 RunMode = Literal["llm", "fixed_plan"]
