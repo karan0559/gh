@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -26,6 +27,8 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_CACHE_DIR = Path(".llm_cache")
+CACHE_DIR_VARIABLE = "INSIGHTPILOT_LLM_CACHE"  # the container points this at its writable var/ folder
+LOGGER = logging.getLogger(__name__)
 REQUEST_TIMEOUT_SECONDS = 30.0
 # Groq's free tier allows 8K tokens a minute and counts max_tokens up front, so one root-cause run can hit
 # the limit several times. Each wait is short, and a refused request uses no tokens.
@@ -213,7 +216,6 @@ class CachedProvider:
             saved = json.loads(path.read_text(encoding="utf-8"))
             return LLMReply(cached=True, **saved)
         reply = self.inner.complete(messages, tier, max_tokens)
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
         saved = {
             "text": reply.text,
             "provider": reply.provider,
@@ -221,7 +223,11 @@ class CachedProvider:
             "prompt_tokens": reply.prompt_tokens,
             "completion_tokens": reply.completion_tokens,
         }
-        path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+        except OSError as error:  # the cache only saves tokens; an unwritable folder must not fail the answer
+            LOGGER.warning("LLM cache not written to %s: %s", self.cache_dir, type(error).__name__)
         return reply
 
 
@@ -270,6 +276,8 @@ def provider_from_env(
         )
     if not providers:
         return None
+    if cache_dir is DEFAULT_CACHE_DIR and source.get(CACHE_DIR_VARIABLE):
+        cache_dir = Path(source[CACHE_DIR_VARIABLE])
     if cache_dir is not None:
         providers = [CachedProvider(provider, cache_dir) for provider in providers]
     return providers[0] if len(providers) == 1 else FallbackProvider(providers)
