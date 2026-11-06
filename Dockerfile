@@ -30,6 +30,7 @@ USER app
 ENV INSIGHTPILOT_DB=/app/data/sales.db \
     INSIGHTPILOT_APP_DB=/app/var/app.db \
     INSIGHTPILOT_CHECKPOINT_DB=/app/var/checkpoints.db \
+    INSIGHTPILOT_LLM_CACHE=/app/var/llm_cache \
     PORT=8000
 VOLUME ["/app/var"]
 EXPOSE 8000

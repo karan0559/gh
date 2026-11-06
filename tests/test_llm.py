@@ -197,6 +197,21 @@ def test_cache_answers_a_repeat_without_calling_the_provider_and_holds_no_key(tm
         assert SECRET not in path.read_text(encoding="utf-8")
 
 
+def test_an_unwritable_cache_still_returns_the_answer(tmp_path):
+    blocked = tmp_path / "not-a-folder"
+    blocked.write_text("a file where the cache folder should be", encoding="utf-8")
+    cached = CachedProvider(make_provider(lambda request: ok_reply()), blocked)
+    reply = cached.complete(MESSAGES, "main", 50)  # the container raised PermissionError here before the fix
+    assert (reply.text, reply.cached) == ('{"a": 1}', False)
+
+
+def test_the_cache_folder_can_be_set_by_environment(tmp_path):
+    env = {"GROQ_API_KEY": SECRET, "GROQ_MODEL_MAIN": "m", "GROQ_MODEL_FAST": "f"}
+    env["INSIGHTPILOT_LLM_CACHE"] = str(tmp_path / "var" / "llm_cache")
+    assert provider_from_env(env).cache_dir == tmp_path / "var" / "llm_cache"
+    assert provider_from_env(env, cache_dir=tmp_path).cache_dir == tmp_path  # an explicit folder wins
+
+
 def test_cache_key_changes_with_prompt_and_model(tmp_path):
     calls = []
 
