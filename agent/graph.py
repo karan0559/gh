@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import operator
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
@@ -557,8 +557,8 @@ class RunRecord(BaseModel):
     tool_calls: list[ToolCall]
 
 
-def run_question(question: str, deps: AgentDeps, request_id: str) -> RunRecord:
-    initial: AgentState = {
+def _initial_state(question: str, deps: AgentDeps, request_id: str) -> AgentState:
+    return {
         "request_id": request_id,
         "question": question,
         "mode": "llm" if deps.provider is not None else "fixed_plan",
@@ -568,5 +568,20 @@ def run_question(question: str, deps: AgentDeps, request_id: str) -> RunRecord:
         "tool_calls": [],
         "trace": [],
     }
-    final = build_graph(deps).invoke(initial, {"recursion_limit": 60})
+
+
+def run_question(question: str, deps: AgentDeps, request_id: str) -> RunRecord:
+    final = build_graph(deps).invoke(_initial_state(question, deps, request_id), {"recursion_limit": 60})
+    return RunRecord(response=final["response"], trace=final["trace"], tool_calls=final["tool_calls"])
+
+
+def stream_question(
+    question: str, deps: AgentDeps, request_id: str, on_step: Callable[[list[dict[str, Any]]], None]
+) -> RunRecord:
+    """Run the graph, reporting the trace after every step, so a page can show the agent working live."""
+    final: dict[str, Any] = {}
+    initial = _initial_state(question, deps, request_id)
+    for state in build_graph(deps).stream(initial, {"recursion_limit": 60}, stream_mode="values"):
+        final = state
+        on_step(list(state.get("trace", [])))
     return RunRecord(response=final["response"], trace=final["trace"], tool_calls=final["tool_calls"])

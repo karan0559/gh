@@ -12,7 +12,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 555 passed
+python -m pytest -q              # expect 566 passed
 ruff check .
 ruff format --check .
 ```
@@ -48,6 +48,14 @@ Driver sizes in `data/driver_estimates.json` come from raw SQL in `data/estimate
 python -m data.generate --write-truth
 python -m data.estimate_drivers --write
 ```
+
+## Web app
+
+```bash
+python -m api          # then open http://127.0.0.1:8000
+```
+
+Ask a question, watch the agent's steps live, and click any evidence chip to see the exact tool result and SQL behind a claim. The "Use LLM" switch runs the same question with the fixed plan instead. Links such as `/?q=What+is+net+revenue%3F` ask a question on load, and `/?id=<request id>` reopens a finished run. The page uses no external scripts, fonts or styles, and inserts tool results only as text, never as HTML. Runs are kept in memory, so restarting the server forgets them.
 
 ## Ask the agent
 
