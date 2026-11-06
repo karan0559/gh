@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov Karan asked for a professional web frontend next, and for a look at answering questions on his own data. See `docs/PROJECT_OVERVIEW.md`.**
+**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov Karan asked for a professional web frontend, which is now built (`python -m api`), and for a look at answering questions on his own data. See `docs/PROJECT_OVERVIEW.md`.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 

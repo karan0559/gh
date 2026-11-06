@@ -150,14 +150,18 @@ The full list is in the README. These matter most:
 
 ## 7. What is next
 
-### Now: a frontend (requested by Karan on 6 Nov)
+### Done 6 Nov: a web frontend (requested by Karan)
 
-The plan said Swagger only. Karan asked for a professional frontend, so this changes the plan.
-
-**RECOMMENDATION:** a FastAPI backend that serves one polished web page, with no Streamlit.
-- **Why:** FastAPI is needed for M5's approval API anyway, so this also delivers part of M5.
-- **What the page shows:** the answer, the findings with their evidence, and the step-by-step trace.
-- **Cost:** about 3 to 4 hours. That comes from the buffer, so watch the cut list in `PLAN.md`.
+The plan said Swagger only. Karan asked for a professional frontend, so this changed the plan.
+- **What was built:** a FastAPI backend (`python -m api`) that serves one hand-built page, with no Streamlit and no build step.
+  - The page shows the agent's steps live while it works.
+  - It shows the answer with status and verification badges, and each finding with clickable evidence.
+  - Clicking a piece of evidence opens a panel with the exact tool result and the SQL that ran.
+  - The full reasoning trace labels each step as LLM or code.
+  - It has a light and dark theme and works on a phone.
+- **Safety:** the page inserts tool results only as text, never as HTML, so injected text in the data cannot run, and it loads nothing from other sites. Tests enforce both rules.
+- **Why FastAPI:** M5's approval API needs it anyway, so this has delivered part of M5 early.
+- **Limit:** runs are kept in memory, so a restart forgets them. M5 moves them into `app.db`.
 
 ### After that: "bring your own data" (requested by Karan on 6 Nov)
 
@@ -171,7 +175,7 @@ Karan asked whether the agent could answer questions on data he provides. It can
 
 | Milestone | What | Target dates |
 |---|---|---|
-| Frontend | FastAPI and a web page | 7 to 12 Nov, after which the AWS exam takes priority |
+| ~~Frontend~~ | Done 6 Nov | |
 | **M5** | Approval with `interrupt()` and checkpoints, the rest of the API, an audit table, mutation tests, circuit breaker, idempotency keys, and a mock email service | 22 to 24 Nov |
 | **M6** | 32 evaluation cases, a no-tools baseline, and real numbers in the README, including missed targets | 24 to 26 Nov |
 | **M7** | Docker Compose, Render deployment, demo script and backup video | 26 to 28 Nov |

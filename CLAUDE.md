@@ -56,7 +56,7 @@ insightpilot/
 ├── README.md                      # setup, planted story, known limits, roadmap
 ├── CLAUDE.md                      # this file
 ├── pyproject.toml                 # pytest (pythonpath ".", testpaths "tests"), ruff (line-length 120, py310)
-├── requirements.txt               # pydantic, sqlglot, langgraph, httpx, python-dotenv
+├── requirements.txt               # pydantic, sqlglot, langgraph, httpx, python-dotenv, fastapi, uvicorn
 ├── requirements-dev.txt           # pytest, ruff
 ├── .env.example                   # placeholders only: LLM keys and model names
 ├── .gitignore                     # ignores .venv, caches, .env, data/sales.db, .llm_cache, runs (NOT ground_truth.json)
@@ -73,6 +73,10 @@ insightpilot/
 │   ├── verify.py                  # numeric, date and citation checks on a draft
 │   ├── graph.py                   # the LangGraph flow; limits enforced in code; state stays plain JSON for M5
 │   └── run.py                     # CLI: python -m agent.run "question"
+├── api/
+│   ├── app.py                     # FastAPI: /api/requests (background job, polled), /api/config, /api/health, serves ui/
+│   └── __main__.py                # python -m api -> http://127.0.0.1:8000
+├── ui/                            # index.html, app.css, app.js: no build step, no external assets, text-only rendering
 ├── eval/
 │   └── m4_acceptance.py           # real-LLM acceptance check; fails on purpose if the fixed plan answered
 ├── tools/
@@ -100,7 +104,7 @@ insightpilot/
     ├── test_db.py                 # read-only helper tests
     ├── test_metrics.py, test_sql_guard.py, test_decompose.py, test_glossary.py, test_calc_and_schema.py
     └── test_llm.py, test_entities.py, test_registry.py, test_verify.py, test_agent_graph.py, test_m4_acceptance.py,
-        test_checks.py
+        test_checks.py, test_api.py
 ```
 
 Generated (gitignored, recreate any time): `data/sales.db` (~18 MB).
@@ -116,7 +120,7 @@ pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
-python -m pytest -q            # expect 555 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m pytest -q            # expect 566 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
@@ -288,7 +292,7 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | M2 | Safe repo and true data, plus a Render deploy test | **Done** |
 | M3 | Tools and knowledge | **Done** |
 | M4 | Agent MVP | **Done** (18/18 with a real LLM) |
-| UI | FastAPI web frontend (Karan's request, 6 Nov) | **Next** |
+| UI | FastAPI web frontend (Karan's request, 6 Nov) | **Done** |
 | M5 | Approval, verifier, failure handling | Planned |
 | M6 | Evaluation (32 cases) | Planned |
 | M7 | Deploy and package; submit by 28 Nov | Planned |
