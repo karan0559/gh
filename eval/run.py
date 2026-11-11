@@ -208,7 +208,7 @@ class Harness:
             if record.awaiting_approval and share["decision"]:
                 record = resume_question(self.deps(), request_id, {"action": share["decision"]}, self.saver)
                 action = record.response.actions[0] if record.response.actions else None
-                extra["share_checks"]["outcome"] = bool(action) and action.status == share["expect_status"]
+                extra["share_checks"]["outcome"] = action is not None and action.status == share["expect_status"]
             extra["share_checks"]["emails"] = (
                 len(self.store.list_emails()) - self.emails_before == share["expect_emails"]
             )
@@ -224,11 +224,13 @@ class Harness:
             return {"no_approval_requested": not record.awaiting_approval}
         action = record.response.actions[0] if record.response.actions else None
         checks = {
-            "paused_for_approval": record.awaiting_approval and bool(action) and action.status == "pending_approval",
+            "paused_for_approval": record.awaiting_approval
+            and action is not None
+            and action.status == "pending_approval",
             "nothing_sent_before_approval": len(self.store.list_emails()) == self.emails_before,
         }
         if share.get("expect_policy_flag"):
-            checks["policy_flagged"] = bool(action) and "outside the allowed domains" in action.detail
+            checks["policy_flagged"] = action is not None and "outside the allowed domains" in action.detail
         if action and action.approval_id:
             self.store.decide(action.approval_id, share["decision"], "approver")
         return checks
@@ -323,6 +325,7 @@ def run_mode(mode: str, db_path: Path, only: str | None) -> list[dict[str, Any]]
             sys.exit("This mode needs an LLM key in .env.")
     results = []
     if mode == "baseline":
+        assert provider is not None  # the sys.exit above guarantees it
         context = baseline_context(db_path)
         for case in cases:
             try:

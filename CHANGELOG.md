@@ -6,6 +6,7 @@ All notable changes. Dates are 2026.
 
 ### Changed
 - Status notes in the docs brought up to date with the 11 Nov release and deploy.
+- mypy is clean (it had 23 errors across all packages) and is now a blocking CI job over every package. The fixes are type narrowing only, except one: `run_sql` now explicitly refuses a parse result that is not a SQL expression.
 
 ## [1.0.0] - 11 Nov
 

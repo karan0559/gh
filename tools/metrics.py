@@ -284,8 +284,12 @@ def compute_metric(connection: sqlite3.Connection, request: MetricRequest) -> Me
 
 
 def _comparison_row(metric: str, group: str, value_a: float | None, value_b: float | None) -> ComparisonRow:
-    change = None if value_a is None or value_b is None else _round_metric(metric, value_b - value_a)
-    pct_change = None if change is None or value_a == 0 else round(change / abs(value_a) * 100, 4)
+    change: float | None = None
+    pct_change: float | None = None
+    if value_a is not None and value_b is not None:
+        change = _round_metric(metric, value_b - value_a)
+        if change is not None and value_a != 0:
+            pct_change = round(change / abs(value_a) * 100, 4)
     return ComparisonRow(group=group, value_a=value_a, value_b=value_b, change=change, pct_change=pct_change)
 
 

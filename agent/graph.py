@@ -543,8 +543,9 @@ class AgentNodes:
         """Act on the recorded decision. The tool checks the approval record again, so this cannot bypass it."""
         response = AgentResponse.model_validate(state["response"])
         approval_id = state["approval_id"]
-        approval = self.deps.store.get_approval(approval_id) if self.deps.store else None
-        if approval is None or approval.status == "rejected":
+        store = self.deps.store
+        approval = store.get_approval(approval_id) if store else None
+        if store is None or approval is None or approval.status == "rejected":
             reason = approval.reason if approval and approval.reason else "No reason given."
             action = Action(tool="send_report_email", status="rejected", approval_id=approval_id, detail=reason)
             return _with_action(response, action, {"node": "execute_action", "status": "rejected"})
@@ -553,7 +554,7 @@ class AgentNodes:
             if result is None:
                 raise ToolError("No mail service is configured.", "not_configured")
         except ToolError as error:
-            self.deps.store.audit("agent", "email_failed", state["request_id"], approval_id, {"code": error.code})
+            store.audit("agent", "email_failed", state["request_id"], approval_id, {"code": error.code})
             action = Action(
                 tool="send_report_email",
                 status="failed",
@@ -561,7 +562,7 @@ class AgentNodes:
                 detail=f"{error.code}: {error.message}",
             )
             return _with_action(response, action, {"node": "execute_action", "status": "failed", "error": error.code})
-        self.deps.store.audit("agent", "email_sent", state["request_id"], approval_id, result)
+        store.audit("agent", "email_sent", state["request_id"], approval_id, result)
         detail = f"Sent to {', '.join(result['to'])} (message {result['message_id']})."
         action = Action(tool="send_report_email", status="sent", approval_id=approval_id, detail=detail)
         entry = {

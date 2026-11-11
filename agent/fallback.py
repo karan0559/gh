@@ -51,7 +51,11 @@ def first_steps(intent: str, entities: Entities, question: str) -> list[PlannedS
         return []
     metric = entities.metric or "net_revenue"
     if intent == "kpi_lookup":
-        args = {"metric": metric, "period": _period_arg(entities.target), "filters": _filters_arg(entities)}
+        args: dict[str, Any] = {
+            "metric": metric,
+            "period": _period_arg(entities.target),
+            "filters": _filters_arg(entities),
+        }
         if entities.group_by:
             args["group_by"] = entities.group_by
         return [PlannedStep(tool="compute_metric", args=args, why="Look up the metric.")]
@@ -306,7 +310,7 @@ def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Fin
     assert entities.target is not None and entities.baseline is not None
     findings = []
     peers = _comparison(calls, entities.baseline, entities.target, grouped=True)
-    if peers and peers.evidence_id:
+    if peers and peers.evidence_id and peers.result:
         row = _region_row(peers, region)
         if row["pct_change"] is not None:
             findings.append(
@@ -337,7 +341,7 @@ def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Fin
             )
         )
     yearly = _comparison(calls, entities.last_year_target, entities.target, grouped=True)
-    if yearly and yearly.evidence_id:
+    if yearly and yearly.evidence_id and entities.last_year_target:
         row = _region_row(yearly, region)
         if row["pct_change"] is not None:
             findings.append(
@@ -357,6 +361,8 @@ def _seasonal_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding 
     seasonal = _comparison(calls, entities.last_year_baseline, entities.last_year_target, grouped=False)
     yearly = _comparison(calls, entities.last_year_target, entities.target, grouped=True)
     if not (peers and seasonal and yearly and peers.evidence_id and seasonal.evidence_id and yearly.evidence_id):
+        return None
+    if not seasonal.result:  # _comparison only returns calls with a result; this tells the type checker
         return None
     now, before = _region_row(peers, region), seasonal.result["total"]
     against_last_year = _region_row(yearly, region)["pct_change"]

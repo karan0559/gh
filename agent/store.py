@@ -183,7 +183,8 @@ class AppStore:
         return _approval(row) if row else None
 
     def list_approvals(self, status: ApprovalStatus | None = None) -> list[Approval]:
-        query, params = "SELECT * FROM approvals", ()
+        query = "SELECT * FROM approvals"
+        params: tuple[str, ...] = ()
         if status:
             query, params = f"{query} WHERE status = ?", (status,)
         with self._connect() as connection:

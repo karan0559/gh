@@ -207,7 +207,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 - **The free LLM tier limits evaluation and speed.** 8,000 tokens a minute and 200,000 a day. A full 32-case LLM run does not fit in one day, and root-cause answers take about a minute.
-- **mypy is not clean.** CI runs it as a non-blocking job: 18 errors in 10 files on 11 Nov.
+- **mypy runs with default settings, not `--strict`.** It is clean and blocking in CI over every package, but functions without annotations are not checked inside.
 - **No controlled ablation.** The evidence that governed tools beat free-form SQL is an informal before-and-after from M4 (`docs/adr/0003-governed-tools.md`).
 
 ## What I would add for a client

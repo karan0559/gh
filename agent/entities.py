@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import datetime
 import re
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, Field
 
 from agent.schemas import Classification, Comparison, Intent
 from data.config import END_DATE, START_DATE
-from tools.metrics import ChannelFilter, GroupBy, MetricFilters, MetricName, Period, SegmentFilter
+from tools.metrics import ChannelFilter, GroupBy, MetricFilters, MetricName, Period, RegionFilter, SegmentFilter
 
 PeriodKind = Literal["quarter", "month", "year", "range"]
 
@@ -97,7 +97,8 @@ class Entities(BaseModel):
     def filters(self) -> MetricFilters:
         """Filters for one-region questions. Several regions are compared by grouping, not by filtering."""
         return MetricFilters(
-            region=self.regions[0] if len(self.regions) == 1 else None,
+            # MetricFilters validates the name at runtime; the cast only informs the type checker.
+            region=cast(RegionFilter, self.regions[0]) if len(self.regions) == 1 else None,
             channel=self.channel,
             segment=self.segment,
             category=self.category,

@@ -117,7 +117,7 @@ def settings_from_env() -> Settings:
         db_path=Path(os.environ.get("INSIGHTPILOT_DB", "data/sales.db")),
         app_db=Path(os.environ.get("INSIGHTPILOT_APP_DB", "var/app.db")),
         checkpoint_db=Path(os.environ.get("INSIGHTPILOT_CHECKPOINT_DB", "var/checkpoints.db")),
-        keys=DEMO_KEYS if demo else {"analyst": analyst, "approver": approver},
+        keys={"analyst": analyst, "approver": approver} if analyst and approver else DEMO_KEYS,
         demo_keys=demo,
         public_url=os.environ.get("INSIGHTPILOT_PUBLIC_URL", f"http://127.0.0.1:{port}"),
         **_optional_settings(os.environ),
