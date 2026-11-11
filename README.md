@@ -61,7 +61,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 707 passed
+python -m pytest -q              # expect 713 passed
 ruff check .
 ruff format --check .
 ```
@@ -234,3 +234,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | M6 | Evaluation (32 cases) | ✅ Done, including the baseline (11 Nov) |
 | M7 | Deploy and package | ✅ Live on Render since 6 Nov; video needs Karan |
 | C | Production-readiness extras | ✅ See `CHANGELOG.md` |
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

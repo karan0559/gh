@@ -14,6 +14,8 @@ All notable changes. Dates are 2026.
   - A `/v1` prefix, per-key rate limits, a body size limit and a same-origin rule.
   - `app.db` backup and restore.
   - A Locust load test, developer scripts, pre-commit hooks, `SECURITY.md` and `docs/RUNBOOK.md`.
+- System prompts in `agent/prompt_files/`, with a `prompt_version` recorded in every trace (C10).
+- The MIT License.
 - A smoke test for a deployed service: `python -m eval.smoke --base URL`.
 - The M6 baseline (1 of 32) and a full-LLM agent run (28 of 32).
 
