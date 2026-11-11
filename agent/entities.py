@@ -354,6 +354,9 @@ _SHARE_PHRASE = re.compile(
 )
 
 
+_CHANGE_WORD = re.compile(r"\b(?:drop|fall|fell|dip|decline|decrease)", re.I)
+
+
 def is_share_request(question: str) -> bool:
     return bool(_SHARE.search(question))
 
@@ -361,14 +364,12 @@ def is_share_request(question: str) -> bool:
 def share_analysis_intent(question: str, entities: Entities) -> Intent:
     """For 'email the Q3 North revenue drop analysis to x', the analysis to run before proposing the email."""
     stripped = _SHARE_PHRASE.sub(" ", _EMAIL.sub(" ", question))
+    # Checked first: "the revenue drop analysis" names a metric and a period too, and the general rules would
+    # then pick a KPI lookup, so the email would carry one figure instead of the causes.
+    if _ROOT_CAUSE.search(stripped) or _CHANGE_WORD.search(stripped):
+        return "root_cause"
     intent = classify_by_rules(stripped, entities).intent
-    if intent in ("unknown", "report_share", "definition"):
-        return (
-            "root_cause"
-            if _ROOT_CAUSE.search(stripped) or re.search(r"\b(?:drop|fall|dip|decline)", stripped, re.I)
-            else "kpi_lookup"
-        )
-    return intent
+    return "kpi_lookup" if intent in ("unknown", "report_share", "definition") else intent
 
 
 def missing_entity_question(intent: Intent, entities: Entities) -> str | None:
