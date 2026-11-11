@@ -18,3 +18,7 @@ app.db
 runs/
 # app.db and checkpoints.db: requests, approvals, audit log, paused runs
 var/
+.coverage
+coverage.xml
+.mypy_cache/
+backups/

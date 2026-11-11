@@ -37,5 +37,58 @@ jobs:
         # Use disposable outputs so CI cannot modify committed truth.
         run: python -m data.generate --db "$RUNNER_TEMP/sales.db" --truth "$RUNNER_TEMP/ground_truth.json"
 
-      - name: pytest
-        run: python -m pytest -q
+      - name: pytest with coverage
+        run: python -m pytest -q --cov --cov-report=term --cov-report=xml
+
+      - name: Report coverage
+        if: matrix.python-version == '3.12'
+        run: |
+          echo "### Coverage" >> "$GITHUB_STEP_SUMMARY"
+          python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks scans the full history
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pip-audit
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.txt
+          pip-audit -r requirements-dev.txt
+
+      - name: gitleaks (full history)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.0 git /repo --redact --no-banner -v
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t insightpilot:ci .
+
+      - name: Runs as non-root
+        run: test "$(docker run --rm insightpilot:ci whoami)" = "app"
+
+  types:
+    runs-on: ubuntu-latest
+    continue-on-error: true # non-blocking for now; the error count is reported
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -r requirements-dev.txt -r requirements.txt
+
+      - name: mypy
+        run: python -m mypy agent tools api
