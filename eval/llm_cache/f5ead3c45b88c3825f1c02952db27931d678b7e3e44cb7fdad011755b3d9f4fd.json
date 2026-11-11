@@ -1,0 +1,1 @@
+{"text": "{\"answer\":\"The net revenue, calculated as total order revenue minus refunds (and discounts, which are zero in the sample), is 178,310.27.\"}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 742, "completion_tokens": 249}

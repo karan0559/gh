@@ -1,0 +1,1 @@
+{"text": "{\"answer\":\"Based on the provided sample data, there are no orders recorded for the North region in Q3 2026, so the net revenue for that period is $0.\"}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 749, "completion_tokens": 133}
