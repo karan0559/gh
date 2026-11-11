@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes. Dates are 2026.
+
+## [1.0.0] - unreleased
+
+### Added
+- Production-readiness batch (C0 to C8):
+  - Decision records in `docs/adr/` and a threat model in `docs/THREAT_MODEL.md`.
+  - A multi-stage container with a pinned base image.
+  - CI jobs for coverage, pip-audit, gitleaks, a Docker build and mypy.
+  - One request ID across the response, trace, audit rows and JSON logs, with per-request metrics and `/v1/stats`.
+  - `/health` and `/ready`, and a startup that refuses an invalid configuration.
+  - A `/v1` prefix, per-key rate limits, a body size limit and a same-origin rule.
+  - `app.db` backup and restore.
+  - A Locust load test, developer scripts, pre-commit hooks, `SECURITY.md` and `docs/RUNBOOK.md`.
+- A smoke test for a deployed service: `python -m eval.smoke --base URL`.
+- The M6 baseline (1 of 32) and a full-LLM agent run (28 of 32).
+
+### Changed
+- The API lives under `/v1`. `/api` stays as an alias.
+- The ASGI entry point is `api.asgi:app`, so importing `api.app` no longer builds an app.
+
+### Fixed
+- LLM answers crashed in the container because the cache folder was not writable (6 Nov).
+
+## [0.7.0] - 6 Nov
+
+M5 to M7: approval, audit and failure handling; the 32-case evaluation; Docker and the Render Blueprint.
+
+## [0.4.0] - 6 Nov
+
+M4 agent MVP, passing 18 of 18 acceptance checks with a real LLM, and the web frontend.
+
+## [0.3.0] - 5 Nov
+
+M2 and M3: the corrected data story, deterministic tools and the glossary.
+
+## [0.1.0] - 5 Nov
+
+M1: data generator, ground truth and tests.
