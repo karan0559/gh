@@ -245,7 +245,7 @@ def create_app(
     limiter = RateLimiter()
     router = APIRouter()
 
-    app = FastAPI(title="InsightPilot", version="0.5.0", description="Agentic sales analytics for NovaRetail.")
+    app = FastAPI(title="InsightPilot", version="1.0.0", description="Agentic sales analytics for NovaRetail.")
     app.state.store = store
     app.state.breaker = breaker
     app.state.executor = executor
