@@ -2,7 +2,14 @@
 
 All notable changes. Dates are 2026.
 
-## [1.0.0] - unreleased
+## [Unreleased]
+
+### Changed
+- Status notes in the docs brought up to date with the 11 Nov release and deploy.
+
+## [1.0.0] - 11 Nov
+
+Tagged `v1.0.0`, deployed to Render and checked with the smoke test (21 of 21 required checks).
 
 ### Added
 - Production-readiness batch (C0 to C8):

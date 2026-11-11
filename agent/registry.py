@@ -1,7 +1,8 @@
 """The fixed tool list: how the agent runs each tool, and the short digest of its result that the LLM reads.
 
 The LLM can only name a tool listed here. Each call opens its own read-only connection, so tool calls stay
-independent of the graph's thread. ``send_report_email`` joins this list in M5, behind the approval gate.
+independent of the graph's thread. ``send_report_email`` is deliberately not on this list, so the LLM cannot call
+it: the graph's share step proposes it, and it runs only after a human approves.
 """
 
 from __future__ import annotations

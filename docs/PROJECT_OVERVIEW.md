@@ -1,6 +1,6 @@
 # InsightPilot: project overview
 
-*Last updated 6 Nov 2026. This is the one-page story of the project: what it is, what has been built and proven, what was learned, and what comes next. For the detailed roadmap and acceptance criteria, see [`PLAN.md`](PLAN.md). For why the plan changed on 5 Nov, see [`AUDIT.md`](AUDIT.md). For setup and the full list of known limits, see the [`README`](../README.md).*
+*Last updated 11 Nov 2026. This is the one-page story of the project: what it is, what has been built and proven, what was learned, and what comes next. For the detailed roadmap and acceptance criteria, see [`PLAN.md`](PLAN.md). For why the plan changed on 5 Nov, see [`AUDIT.md`](AUDIT.md). For setup and the full list of known limits, see the [`README`](../README.md).*
 
 Statements about Incedo are labelled: **CONFIRMED** (stated by Incedo, as Karan quoted it), **INFERENCE**, or **RECOMMENDATION**.
 
@@ -14,7 +14,7 @@ InsightPilot is an AI agent that answers business questions about sales data for
 2. plans an analysis and runs it with safe, deterministic tools,
 3. reads each result and decides what to check next,
 4. writes an answer in which every number and every claim points to the tool result it came from,
-5. checks that answer before releasing it, and, from M5, asks a human before anything leaves the system.
+5. checks that answer before releasing it, and asks a human before anything leaves the system.
 
 **Why it exists.** It is Karan's AI mini-project (Project 7) for the Incedo North Stars pre-joining programme.
 
@@ -37,12 +37,12 @@ InsightPilot is an AI agent that answers business questions about sales data for
 | Interprets a business request | A regex pre-pass reads dates, IDs and filters, and an LLM classifies the intent | ✅ Built, proven with a real LLM |
 | Reasons across multiple steps | A plan, execute and reflect loop, capped at 6 turns and 15 tool calls | ✅ Built, proven with a real LLM |
 | Retrieves enterprise knowledge | 12 glossary, policy and playbook documents, searched with SQLite FTS5 | ✅ Built |
-| Invokes external tools and APIs | 8 governed tools today. The LLM API is external. A mock email service follows in M5 | ✅ Tools built; email in M5 |
+| Invokes external tools and APIs | 8 governed tools the LLM can call, plus `send_report_email`, which only the approval step can run. The LLM API is external, and email goes to a separate mock mail service with fault injection | ✅ Built |
 | Structured response | A Pydantic v2 `AgentResponse` that rejects unknown fields | ✅ Built |
 | Human-in-the-loop approval | LangGraph `interrupt()` with SQLite checkpoints, approver key, approval queue, audit log; the gate is enforced in the tool | ✅ Built, survives a restart |
 | Hallucination checks and evaluation | Every number, date and citation is checked against evidence, with one redraft before a human flag. 32-case evaluation in four modes | ✅ Built; results in the README |
 | Failure handling | Typed tool errors, retries on rate limits, a fallback provider, a fixed no-LLM plan, a circuit breaker, idempotency keys, and fault injection | ✅ Built |
-| Deployment as a service | Docker image and Compose, tested with a restart mid-approval; Render Blueprint ready | ✅ Packaged; the live deploy needs Karan's Render login |
+| Deployment as a service | Live at https://insightpilot-wory.onrender.com. Non-root pinned Docker image, `/health` and `/ready`, request IDs in JSON logs, rate limits, CI with pip-audit and gitleaks | ✅ `v1.0.0` deployed 11 Nov; smoke test 21 of 21 |
 
 ---
 
@@ -103,6 +103,11 @@ The data also contains traps the agent must handle: duplicate orders, orders wit
 | **M2** Safe repo and true data | Data fixed so each driver is at least 5% of the drop, materiality tests added, private GitHub repo, CI on Python 3.11 to 3.13, and a Render free-tier Docker test | Render: 92.8 MB peak of 512 MiB; wake-up 22.5 s after 17 min idle |
 | **M3** Tools and knowledge | Metric layer, SQL guard, decomposition, glossary, calculator, and independent driver estimates | Tool numbers match independent SQL to ₹0.01 |
 | **M4** Agent MVP | LangGraph agent, provider layer, verifier, fixed-plan fallback, CLI, and the `check_evidence` tool | **18 of 18 acceptance checks pass with a real LLM** (Groq `gpt-oss-120b`) |
+| **Frontend** | One hand-built page served by FastAPI: live steps, clickable evidence, approval queue | Screenshots in `docs/screenshots/` |
+| **M5** Approval and failure handling | `interrupt()` with SQLite checkpoints, approver role, audit log, mock mail service, idempotency, circuit breaker, mutation-tested verifier | A pending approval survived a container restart and sent exactly one email |
+| **M6** Evaluation | 32 cases with independent reference SQL, in four modes, plus a no-tools baseline | 28 of 32 with the LLM, against 1 of 32 for the baseline (11 Nov) |
+| **M7** Deploy and package | Docker, Render Blueprint, demo script | Live since 6 Nov |
+| **Batch C** Production readiness | ADRs, threat model, request IDs, health checks, rate limits, security scans, backups, load test, MIT License | `v1.0.0`, CI green, deployed 11 Nov |
 
 **The M4 result with a real LLM, 6 Nov.** The question was "Why did North net revenue drop in Q3 2026?".
 
@@ -141,8 +146,10 @@ Each of these was found by running the system rather than by reading code. Each 
 
 The full list is in the README. These matter most:
 - **The verifier proves a number exists in its evidence, not that the sentence is right.** It ignores sign, and it cannot judge a claim of cause. In the real run, the model wrote "higher refunds (+₹2.00M)": the number is right, but the sign is muddled.
-- **Real-LLM results are a single run, not a measurement.** The 32-case evaluation in M6 will measure them properly.
-- **Speed.** A root-cause run takes about 1 to 1.5 minutes on the free tier. That misses the 25 s target, and M6 will report it.
+- **Driver recall with the LLM is 69%, against an 80% target** (11 Nov). The model runs the campaign check but never names C-03 in its answer. Without the LLM, the fixed plan finds all four.
+- **Real-LLM results vary between runs.** Two full runs scored 31 and 28 of 32. One run per configuration is not a confidence interval.
+- **Speed.** p50 / p95 were 93.7 s / 232.7 s with the LLM, against a 25 s target, mostly waiting out the free tier's 8,000 tokens a minute. Without the LLM: 0.4 s / 6.2 s.
+- **Free hosting has no durable disk.** On Render, `app.db` (approvals, audit) is lost on a restart or redeploy, and the service sleeps when idle.
 - **The story is reliable at seed 42 only,** and the data is cleaner than real data.
 - **Tool timeouts are fixed at 5 s.** On a busy laptop, a test run once took 25 minutes and two tests hit timeouts. Both pass when the machine is idle.
 
@@ -161,7 +168,7 @@ The plan said Swagger only. Karan asked for a professional frontend, so this cha
   - It has a light and dark theme and works on a phone.
 - **Safety:** the page inserts tool results only as text, never as HTML, so injected text in the data cannot run, and it loads nothing from other sites. Tests enforce both rules.
 - **Why FastAPI:** M5's approval API needs it anyway, so this has delivered part of M5 early.
-- **Limit:** runs are kept in memory, so a restart forgets them. M5 moves them into `app.db`.
+- **Since M5,** runs, approvals and audit rows are stored in `app.db`, so a restart no longer forgets them.
 
 ### After that: "bring your own data" (requested by Karan on 6 Nov)
 
@@ -177,8 +184,10 @@ Karan asked whether the agent could answer questions on data he provides. It can
 |---|---|---|
 | ~~Frontend~~ | Done 6 Nov | |
 | ~~**M5**~~ | Done 6 Nov: approval, audit, mock mail service, circuit breaker, idempotency, guardrails, mutation tests | |
-| ~~**M6**~~ | Done 6 Nov, except the baseline run, which needs a day's LLM quota | |
-| **M7** | Docker and the demo script are done. Left for Karan: the Render deploy and the backup video | by 28 Nov |
+| ~~**M6**~~ | Done; the baseline ran 11 Nov | |
+| ~~**M7**~~ | Live on Render; `v1.0.0` deployed 11 Nov | |
+| ~~**Batch C**~~ | Done 11 Nov | |
+| **Left for Karan** | Record the backup video from `docs/DEMO.md`; ask Incedo the questions below | by 28 Nov |
 | Stretch | Bring your own data | Only if M6 is done and M7 is on track |
 
 ### Open questions for Incedo (not yet answered)

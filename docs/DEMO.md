@@ -4,8 +4,11 @@ Written for Karan, presenting to the Incedo review panel. Each step names the re
 
 ## Before you start (5 minutes ahead)
 
-1. Start the app: `docker compose up --build`, or `python -m api`. Open http://127.0.0.1:8000.
-   - On Render's free tier, open the URL a minute early. It sleeps after 15 minutes idle and took 22.5 s to wake in the M2 test.
+1. Open the live site, https://insightpilot-wory.onrender.com, a minute early. It sleeps after 15 minutes idle and took 22.5 s to wake in the M2 test.
+   - The page asks for an API key. Use the analyst and approver keys from Render: **Dashboard → insightpilot → Environment**, `INSIGHTPILOT_ANALYST_KEY` and `INSIGHTPILOT_APPROVER_KEY`. These are the same values as `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` in your `.env`.
+   - Optional check: `python -m eval.smoke --base https://insightpilot-wory.onrender.com` should end with "21 of 21 required checks passed". It uses no LLM tokens.
+   - Each Render restart or redeploy empties the outbox, approvals and audit log, so do not redeploy between the check and the demo.
+   - Locally instead: `docker compose up --build`, or `python -m api`, then open http://127.0.0.1:8000.
 2. Check that the top bar shows **groq · gpt-oss-120b** in green. If it says "Fixed plan", the LLM key is missing, and the demo still works without the LLM.
 3. Free-tier speed: a root-cause question takes about a minute with the LLM, because Groq allows 8,000 tokens a minute. Either narrate while it runs, or switch **Use LLM** off for an answer in about 6 seconds. Say which you are doing.
 4. Have the backup video ready in case the network fails.
@@ -52,7 +55,8 @@ Ask: **"Why did South net revenue dip in Q3 2026?"**
   - with no LLM,
   - with 20% injected faults,
   - and a single LLM call with no tools as the baseline.
-- Point out that the fault run passed with 18 automatic retries, and that the baseline cannot cite evidence for any number.
+- Point out that the fault run passed 32 of 32 with 18 automatic retries, and that the no-tools baseline passed 1 of 32 against the agent's 28 of 32.
+- Name the missed targets yourself before anyone asks: driver recall with the LLM was 69% against 80% (it never names campaign C-03), and p95 latency was 232.7 s against 25 s on the free tier.
 - Mention the restart test: with an approval pending, the container was restarted, and the approval still completed and sent one email.
 - Close with one honest limit, for example: "The number check proves a number exists in the evidence, not that the sentence uses it correctly. 'West fell 11.46%' would pass if 11.46% is South's figure. An LLM judge would help, and I cut it for time."
 
@@ -63,3 +67,11 @@ Ask: **"Why did South net revenue dip in Q3 2026?"**
 | The LLM is rate-limited | Turn **Use LLM** off. The fixed plan gives the same verified answer and finds all four drivers. |
 | Render is asleep or down | Run `docker compose up` locally, or play the backup video. |
 | You are asked "Which parts did AI write?" | Answer honestly. Whether AI use must be disclosed is open question 6 in `docs/PLAN.md`; confirm it with Incedo before the review. |
+
+## Recording the backup video (free tools on Windows 11)
+
+1. Close other windows and notifications (turn on **Do not disturb** in the notification panel), and set the browser zoom to 125% so text is readable.
+2. Record the browser window with **Xbox Game Bar**: press **Win + Alt + R** to start and stop. It saves to `Videos\Captures`. To include your voice, turn the microphone on with **Win + Alt + M**. For more control, OBS Studio is also free.
+3. Follow sections 1 to 5 above. Record the headline question with **Use LLM** on, so the video shows a real LLM run; cut the waiting time afterwards.
+4. Trim in **Clipchamp**, which comes with Windows 11, and export at 1080p. Aim for 5 to 6 minutes.
+5. Keep the file locally and in Google Drive with "anyone with the link" viewing. Do not commit it to git.

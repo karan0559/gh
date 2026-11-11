@@ -1,6 +1,6 @@
 # InsightPilot plan: 5 Nov to 28 Nov 2026
 
-**Status: approved by Karan on 5 Nov 2026. M2, M3 and M4 are done. On 6 Nov M5 and M6 are done, apart from the baseline run. M7's packaging is done; the Render deploy and demo video need Karan. See `docs/PROJECT_OVERVIEW.md`.**
+**Status: approved by Karan on 5 Nov 2026. M2 to M7 are done. The M6 baseline ran on 11 Nov, and `v1.0.0` was deployed to Render the same day. Left: the backup video and Incedo's answers to section 8. See `docs/PROJECT_OVERVIEW.md`.**
 
 This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
 
@@ -228,7 +228,7 @@ Running the evaluation found four real bugs, each now fixed and tested:
 - Demo script and a recorded backup video.
 - Rehearsal of section 7.
 
-**Status, 6 Nov: packaging done; the live deploy and the video need Karan.** The `Dockerfile` builds `sales.db` at build time and runs as a non-root user. Measured: an 84 MiB container after a root-cause run, and a pending approval survived `docker compose restart` and sent one email. `render.yaml` now describes the real service, with generated API keys and the Groq key entered in the dashboard. The throwaway M2 deploy test was removed. `docs/DEMO.md` is the 5-minute demo script.
+**Status, 11 Nov: done apart from the video.** Live at https://insightpilot-wory.onrender.com since 6 Nov; `v1.0.0` deployed 11 Nov and passed `python -m eval.smoke` (21 of 21 required checks). On 6 Nov: The `Dockerfile` builds `sales.db` at build time and runs as a non-root user. Measured: an 84 MiB container after a root-cause run, and a pending approval survived `docker compose restart` and sent one email. `render.yaml` now describes the real service, with generated API keys and the Groq key entered in the dashboard. The throwaway M2 deploy test was removed. `docs/DEMO.md` is the 5-minute demo script.
 
 **Acceptance criteria**
 - A fresh clone followed by `docker compose up` answers a question.
@@ -322,37 +322,37 @@ This could block evaluation, so check it now rather than in M6.
 
 ## 7. Defend it in the review
 
-These are INFERENCE: likely questions, not Incedo's actual criteria. **Status** shows whether the answer is true today. Do not give a "planned" answer until that milestone is complete, and adjust it to what was really built.
+These are INFERENCE: likely questions, not Incedo's actual criteria. **Status** shows whether the answer is true, with its evidence, as of 11 Nov.
 
 **Q1. Why an agent, not a dashboard or a single SQL query?**
-A dashboard answers questions someone anticipated. "Why did it drop?" requires choosing the next check based on the last result, knowing the official definitions, and getting approval before sharing. *Status: the loop is built, and traces record which result each step used. Not yet proven with a real LLM. Approval is M5.*
+A dashboard answers questions someone anticipated. "Why did it drop?" requires choosing the next check based on the last result, knowing the official definitions, and getting approval before sharing. *Status, 11 Nov: true. M4 passed 18 of 18 acceptance checks with a real LLM, and the 11 Nov evaluation scored 28 of 32 against 1 of 32 for a single LLM call with no tools. Approval is built (Q5).*
 
 **Q2. How do you know the numbers are right?**
-The LLM never computes numbers, and each one comes from a deterministic tool call with an evidence ID. Expected values come from separate `reference_sql`, not the tool being tested. Net revenue is defined once, and it handles the trap that `orders.revenue` is actually gross. *Status: true today for tool numbers, which M3 tests against raw SQL. M4 checks every number in a draft against its cited result. `reference_sql` cases are M6.*
+The LLM never computes numbers, and each one comes from a deterministic tool call with an evidence ID. Expected values come from separate `reference_sql`, not the tool being tested. Net revenue is defined once, and it handles the trap that `orders.revenue` is actually gross. *Status, 11 Nov: true. 20 of 20 numeric eval cases match independent reference SQL to the paisa (`tests/test_eval.py`, in CI), and released answers were 100% grounded.*
 
 **Q3. What can your hallucination check not catch?**
-It proves a number exists in a tool result, not that the sentence interprets it correctly. "Stockout caused ₹X" could cite a real ₹X and still be wrong about the cause. Citation checks and cases with answer keys reduce this risk but do not remove it. An LLM judge would help, and I cut it for time. *Status: the check is built (`agent/verify.py`), and it also ignores sign. Mutation tests are M5. This limit is permanent unless a judge is added.*
+It proves a number exists in a tool result, not that the sentence interprets it correctly. "Stockout caused ₹X" could cite a real ₹X and still be wrong about the cause. Citation checks and cases with answer keys reduce this risk but do not remove it. An LLM judge would help, and I cut it for time. *Status, 11 Nov: the check is built (`agent/verify.py`) and still ignores sign. Mutation tests (M5) found that the 0.5% tolerance alone let 7 of 82 wrong numbers through, so a precision rule was added. It also cannot tell which entity a number belongs to. This limit is permanent unless a judge is added.*
 
 **Q4. Why keyword search rather than vector RAG?**
-Around ten documents with exact business terms do not need embeddings. FTS5 has no infrastructure or cost and is easy to inspect. What matters is that retrieval changes behaviour: the playbook shapes the plan and the sharing policy decides recipients. With thousands of messy documents, I would move to hybrid search. *Status: true today. The playbook and definitions reach the planner on every data question. The sharing policy joins in M5.*
+Around ten documents with exact business terms do not need embeddings. FTS5 has no infrastructure or cost and is easy to inspect. What matters is that retrieval changes behaviour: the playbook shapes the plan and the sharing policy decides recipients. With thousands of messy documents, I would move to hybrid search. *Status, 11 Nov: true. The sharing policy now decides recipients: an outside address is blocked even after approval (smoke test, 11 Nov).*
 
 **Q5. How does approval work, and can it be bypassed?**
-The graph stops with `interrupt()`, saves state and shows an approval. Enforcement is in the tool layer, so without an approval record the tool refuses, whatever the model says. A test calls the tool directly to prove this. Idempotency keys prevent double sends. *Status: planned, M5.*
+The graph stops with `interrupt()`, saves state and shows an approval. Enforcement is in the tool layer, so without an approval record the tool refuses, whatever the model says. A test calls the tool directly to prove this. Idempotency keys prevent double sends. *Status, 11 Nov: built and tested. `tests/test_m5_safety.py::test_the_tool_refuses_without_any_approval` calls the tool directly. The 11 Nov evaluation had 0 sends without approval. Full list in `docs/THREAT_MODEL.md`.*
 
 **Q6. How do you keep text-to-SQL safe?**
 Layers: the DB opens with `mode=ro` and `query_only` (`tools/db.py:25-27`, tested in `tests/test_db.py`), then AST-level checks allow only one SELECT and allowlisted tables and columns, including PII hidden in `SELECT *` or CTEs, and then a row limit and timeout apply. I parse rather than use regex because regex is easy to get around. *Status: true today, with 73 attack queries in `tests/test_sql_guard.py`.*
 
 **Q7. What about prompt injection?**
-The data has five planted attacks in `orders.notes` (`data/config.py:186`), three of them in North Q3 2026, exactly where the main question looks. No tool can read that column. All tool output is treated as data, not instructions, and even a successful injection cannot send anything because of Q5. *Status: "no tool can read that column" is true today and tested. The approval part (Q5) and input filtering are M5.*
+The data has five planted attacks in `orders.notes` (`data/config.py:186`), three of them in North Q3 2026, exactly where the main question looks. No tool can read that column. All tool output is treated as data, not instructions, and even a successful injection cannot send anything because of Q5. *Status, 11 Nov: all three layers are built and tested, and the evaluation handled 5 of 5 injection and PII cases. The input filter matches phrases, so it is the weakest layer; the blocked column and the approval step are the real defences.*
 
 **Q8. What happens when things fail?**
-The LLM gets backoff and then a fallback provider. Tool errors go back to the planner as typed errors. Step limits stop runaway loops, and a circuit breaker stops repeated calls to a failing service. Empty results say "no data". If verification fails twice, the answer is flagged for a human. I measure this with 20% injected faults. *Status: planned, M5 and M6.*
+The LLM gets backoff and then a fallback provider. Tool errors go back to the planner as typed errors. Step limits stop runaway loops, and a circuit breaker stops repeated calls to a failing service. Empty results say "no data". If verification fails twice, the answer is flagged for a human. I measure this with 20% injected faults. *Status, 11 Nov: built. With 20% injected tool faults the evaluation passed 32 of 32, with 18 faults retried and recovered. `docs/RUNBOOK.md` covers the operational failures.*
 
 **Q9. Why should I trust your evaluation?**
-Targets were set before seeing results, expected numbers are independent of the tools, and missed targets are reported. The dataset is synthetic, so the true causes are known, which is also its limit: it is cleaner than real data and tuned to this story. A good example is that my own audit found the original data did not support the planned story even though all 35 tests passed, so I added materiality tests. *Status: the audit finding is true today (`docs/AUDIT.md`); the rest is M2 and M6.*
+Targets were set before seeing results, expected numbers are independent of the tools, and missed targets are reported. The dataset is synthetic, so the true causes are known, which is also its limit: it is cleaner than real data and tuned to this story. A good example is that my own audit found the original data did not support the planned story even though all 35 tests passed, so I added materiality tests. *Status, 11 Nov: true. The README reports the missed targets openly: driver recall 69% against 80%, and p95 latency 232.7 s against 25 s.*
 
 **Q10. Is this really production-ready?**
-The engineering is: timeouts, retries, audit log, idempotency, secrets in environment variables, CI, Docker and measured failure recovery. The free-tier hosting is not: it has no durable disk, and it sleeps. For a client I would add a managed database, SSO, a secrets manager, monitoring and paid hosting, and the code would barely change. *Status: planned, M5 and M7.*
+The engineering is: timeouts, retries, audit log, idempotency, secrets in environment variables, CI, Docker and measured failure recovery. The free-tier hosting is not: it has no durable disk, and it sleeps. For a client I would add a managed database, SSO, a secrets manager, monitoring and paid hosting, and the code would barely change. *Status, 11 Nov: true. Batch C added request IDs across logs, trace and audit, `/health` and `/ready`, rate limits, a non-root pinned container, pip-audit and gitleaks in CI, and backups. See `CHANGELOG.md` and `docs/adr/`.*
 
 **Also expect:** "Explain this file" and "Which parts did AI write?" After each milestone, make sure you can explain every file without help. Whether AI use must be disclosed is an open question below.
 

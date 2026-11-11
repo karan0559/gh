@@ -232,7 +232,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | M4 | Agent MVP | ✅ Done: 18 of 18 acceptance checks with a real LLM |
 | M5 | Approval, verifier, failure handling | ✅ Done |
 | M6 | Evaluation (32 cases) | ✅ Done, including the baseline (11 Nov) |
-| M7 | Deploy and package | ✅ Live on Render since 6 Nov; video needs Karan |
+| M7 | Deploy and package | ✅ Live on Render; `v1.0.0` deployed 11 Nov and passed the smoke test. The backup video is still to record |
 | C | Production-readiness extras | ✅ See `CHANGELOG.md` |
 
 ## License
