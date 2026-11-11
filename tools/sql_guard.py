@@ -110,16 +110,20 @@ def _parse_single_statement(query: str) -> exp.Expression:
         raise QueryRejectedError("The query could not be parsed.", code="parse_error") from error
     if len(statements) != 1:
         raise QueryRejectedError("Exactly one statement is allowed.", code="multiple_statements")
-    return statements[0]
+    statement = statements[0]
+    if not isinstance(statement, exp.Expression):
+        raise QueryRejectedError("Only a single SELECT is allowed.", code="not_select")
+    return statement
 
 
-def _check_statement_shape(statement: exp.Expression) -> None:
+def _check_statement_shape(statement: exp.Expression) -> exp.Select:
     if isinstance(statement, exp.SetOperation) or statement.find(exp.SetOperation):
         raise QueryRejectedError("UNION, INTERSECT, EXCEPT and recursive CTEs are not allowed.", code="set_operation")
     if not isinstance(statement, exp.Select):
         raise QueryRejectedError("Only a single SELECT is allowed.", code="not_select")
     if statement.find(*FORBIDDEN_NODES):
         raise QueryRejectedError("Only read-only SELECT clauses are allowed.", code="not_select")
+    return statement
 
 
 def _check_tables(statement: exp.Expression, policy: ColumnPolicy) -> None:
@@ -160,7 +164,7 @@ def _check_column(table: str, column: str, policy: ColumnPolicy) -> None:
 
 
 def _check_columns(statement: exp.Expression, policy: ColumnPolicy) -> None:
-    schema = {
+    schema: dict[str, object] = {
         table: {column: "TEXT" for column in sorted(columns)} for table, columns in policy.columns_by_table.items()
     }
     try:
@@ -195,8 +199,7 @@ def _apply_row_limit(statement: exp.Select, max_rows: int) -> None:
 
 def validate_sql(query: str, policy: ColumnPolicy, max_rows: int = MAX_ROWS) -> str:
     """Return the safe SQL to run, or raise ``QueryRejectedError`` naming the rule the query broke."""
-    statement = _parse_single_statement(query)
-    _check_statement_shape(statement)
+    statement = _check_statement_shape(_parse_single_statement(query))
     _check_tables(statement, policy)
     _check_functions(statement)
     _check_columns(statement, policy)

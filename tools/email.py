@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, Field, field_validator
@@ -110,8 +110,14 @@ def policy_problems(recipients: list[str]) -> list[str]:
     return [f"{', '.join(outside)} is outside the allowed domains ({', '.join(sorted(allowed))})."]
 
 
+class MailClient(Protocol):
+    """What the tool needs from an HTTP client: ``httpx.Client`` in the app, a test client in tests and eval."""
+
+    def post(self, url: str, *, json: Any, headers: dict[str, str], timeout: float) -> Any: ...
+
+
 def _post(
-    client: httpx.Client, url: str, args: SendEmailArgs, key: str, breaker: CircuitBreaker, sleep: Callable
+    client: MailClient, url: str, args: SendEmailArgs, key: str, breaker: CircuitBreaker, sleep: Callable
 ) -> tuple[dict[str, Any], int]:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         breaker.before_call()
@@ -137,7 +143,7 @@ def _post(
 def send_report_email(
     store: AppStore,
     approval_id: str,
-    client: httpx.Client,
+    client: MailClient,
     base_url: str,
     breaker: CircuitBreaker,
     sleep: Callable[[float], None] = time.sleep,

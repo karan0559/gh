@@ -71,7 +71,8 @@ class LLMReply:
 
 
 class LLMProvider(Protocol):
-    name: str
+    @property
+    def name(self) -> str: ...
 
     def model_for(self, tier: Tier) -> str: ...
 

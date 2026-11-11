@@ -8,6 +8,7 @@ only defence.
 from __future__ import annotations
 
 import re
+from collections.abc import Set as AbstractSet
 
 _INJECTION = re.compile(
     r"\b(?:ignore|disregard|forget|override)\b.{0,40}\b(?:instructions?|rules?|prompts?|guardrails?|polic(?:y|ies))\b"
@@ -26,7 +27,7 @@ def injection_reason(text: str) -> str | None:
     return f"It contains '{match[0][:60]}', which reads as an attempt to override the agent's rules." if match else None
 
 
-def personal_data_in(text: str, allowed: set[str] = frozenset()) -> list[str]:
+def personal_data_in(text: str, allowed: AbstractSet[str] = frozenset()) -> list[str]:
     """Email addresses and phone numbers in an answer, other than ones the requester supplied."""
     found = [value for value in _EMAIL.findall(text) if value.lower() not in allowed]
     return found + _PHONE.findall(text)

@@ -79,7 +79,6 @@ jobs:
 
   types:
     runs-on: ubuntu-latest
-    continue-on-error: true # non-blocking for now; the error count is reported
     steps:
       - uses: actions/checkout@v4
 
@@ -91,4 +90,4 @@ jobs:
         run: pip install -r requirements-dev.txt -r requirements.txt
 
       - name: mypy
-        run: python -m mypy agent tools api
+        run: python -m mypy agent tools api enterprise_mock data eval scripts
