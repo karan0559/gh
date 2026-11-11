@@ -19,3 +19,9 @@ var/
 eval/llm_cache/
 eval/results/
 deploy/
+.claude
+.mypy_cache
+.coverage
+*.log
+scripts/
+loadtest/
