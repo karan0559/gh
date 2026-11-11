@@ -1,0 +1,1 @@
+{"text": "{\"answer\":\"Insufficient data: the provided sample rows only cover orders from October 2024, and no records for Q3 2026 are available, so the customer lifetime value for that period cannot be determined from the given information.\"}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 749, "completion_tokens": 155}
