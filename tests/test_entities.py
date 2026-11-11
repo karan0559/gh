@@ -15,6 +15,7 @@ from agent.entities import (
     outside_data,
     previous_period,
     resolve_periods,
+    share_analysis_intent,
 )
 from agent.schemas import Classification
 
@@ -223,3 +224,32 @@ def test_missing_entities_get_a_clarifying_question(question, intent, asks):
         assert result is None
     else:
         assert asks in result.lower()
+
+
+@pytest.mark.parametrize(
+    ("question", "intent"),
+    [
+        # A change named alongside a metric and a period used to send one KPI figure instead of the causes.
+        ("Email the North Q3 2026 revenue drop analysis to cfo@novaretail.example", "root_cause"),
+        ("Share the decline in North net revenue in Q3 2026 with cfo@novaretail.example", "root_cause"),
+        ("Email why North net revenue fell in Q3 2026 to cfo@novaretail.example", "root_cause"),
+        ("Send the North Q3 2026 net revenue report to partner@outside.example", "kpi_lookup"),
+        ("Email a comparison of North net revenue in Q2 and Q3 2026 to cfo@novaretail.example", "comparison"),
+    ],
+)
+def test_a_share_request_runs_the_analysis_it_names(question, intent):
+    assert share_analysis_intent(question, extract_entities(question)) == intent
+
+
+def test_sharing_a_drop_analysis_emails_the_drivers(sales_db_path, tmp_path):
+    from agent.graph import AgentDeps, run_question
+    from agent.store import AppStore
+
+    store = AppStore(tmp_path / "app.db")
+    question = "Email the North Q3 2026 revenue drop analysis to cfo@novaretail.example"
+    store.create_request("r-share-drivers", question, "fixed_plan", "analyst")
+    record = run_question(question, AgentDeps(sales_db_path, store=store), "r-share-drivers")
+    assert record.response.actions[0].status == "pending_approval"
+    body = store.list_approvals()[0].proposed_args["body"]
+    for driver in ("P-26", "C-03", "CU-B001", "P-16"):
+        assert driver in body

@@ -8,6 +8,9 @@ All notable changes. Dates are 2026.
 - Status notes in the docs brought up to date with the 11 Nov release and deploy.
 - mypy is clean (it had 23 errors across all packages) and is now a blocking CI job over every package. The fixes are type narrowing only, except one: `run_sql` now explicitly refuses a parse result that is not a SQL expression.
 
+### Fixed
+- Sharing a "drop", "fall" or "decline" analysis now runs the root-cause analysis and emails its findings, not just the KPI figure. Eval case share-01 passes with and without the LLM.
+
 ## [1.0.0] - 11 Nov
 
 Tagged `v1.0.0`, deployed to Render and checked with the smoke test (21 of 21 required checks).
