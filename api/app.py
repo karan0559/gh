@@ -1,12 +1,14 @@
 """FastAPI service: ``python -m api`` then open http://127.0.0.1:8000.
 
-- ``POST /api/requests`` starts a run in a worker thread, and the page polls ``GET /api/requests/{id}``.
-- A share request pauses at an approval. ``POST /api/approvals/{id}`` with the approver key records the decision
+- ``POST /v1/requests`` starts a run in a worker thread, and the page polls ``GET /v1/requests/{id}``.
+- A share request pauses at an approval. ``POST /v1/approvals/{id}`` with the approver key records the decision
   and resumes the run from its checkpoint, which survives a restart.
 - ``/mock`` is the mock mail service. The agent calls it over HTTP, never as a function.
+- ``/health`` says the process is alive. ``/ready`` checks its dependencies.
+- ``/api/...`` is an older alias of ``/v1/...``, kept so existing clients and a not-yet-redeployed service still match.
 
 Two API keys, analyst and approver, come from environment variables. If they are not set, demo keys are used and
-``/api/config`` says so. That is fine on a laptop, not on a shared server.
+``/v1/config`` says so. That is fine on a laptop. On Render, startup refuses it.
 """
 
 from __future__ import annotations
@@ -15,15 +17,15 @@ import datetime
 import os
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, ValidationError
@@ -32,8 +34,21 @@ from agent.graph import AgentDeps, RunRecord, resume_question, stream_question
 from agent.llm import LLMError, LLMProvider, describe_provider, provider_from_env
 from agent.run import new_request_id
 from agent.store import AppStore, DecisionError
+from api.middleware import BodyLimitMiddleware, ObservabilityMiddleware, OriginGuardMiddleware
+from api.observability import (
+    bind_request_id,
+    configure_logging,
+    cost_formula,
+    current_request_id,
+    estimate_cost,
+    log_event,
+    percentile,
+    request_context,
+)
+from api.ratelimit import RateLimiter
 from data.config import END_DATE, START_DATE
 from enterprise_mock.app import create_mock_app
+from tools.db import open_readonly_database
 from tools.email import CircuitBreaker, SendEmailArgs, policy_problems, send_report_email
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -86,6 +101,12 @@ class Settings(BaseModel):
     keys: dict[str, str]
     demo_keys: bool
     public_url: str
+    rate_limit_per_minute: int = Field(default=240, gt=0)  # the page polls once a second while a run is going
+    run_limit_per_minute: int = Field(default=10, gt=0)  # new runs are what spend LLM tokens
+    max_body_bytes: int = Field(default=65_536, gt=0)
+    allowed_origins: list[str] = Field(default_factory=list)  # empty means same origin only
+    price_in_per_mtok: float = Field(default=0.0, ge=0)  # USD per million tokens; 0 on the free tier
+    price_out_per_mtok: float = Field(default=0.0, ge=0)
 
 
 def settings_from_env() -> Settings:
@@ -99,7 +120,86 @@ def settings_from_env() -> Settings:
         keys=DEMO_KEYS if demo else {"analyst": analyst, "approver": approver},
         demo_keys=demo,
         public_url=os.environ.get("INSIGHTPILOT_PUBLIC_URL", f"http://127.0.0.1:{port}"),
+        **_optional_settings(os.environ),
     )
+
+
+def _optional_settings(env: Mapping[str, str]) -> dict[str, Any]:
+    names = {
+        "rate_limit_per_minute": "INSIGHTPILOT_RATE_LIMIT_PER_MINUTE",
+        "run_limit_per_minute": "INSIGHTPILOT_RUN_LIMIT_PER_MINUTE",
+        "max_body_bytes": "INSIGHTPILOT_MAX_BODY_BYTES",
+        "price_in_per_mtok": "LLM_PRICE_IN_PER_MTOK",
+        "price_out_per_mtok": "LLM_PRICE_OUT_PER_MTOK",
+    }
+    return {field: env[name] for field, name in names.items() if env.get(name)}
+
+
+def config_problems(settings: Settings, env: Mapping[str, str]) -> list[str]:
+    """Everything wrong with the configuration, so startup can report it all at once."""
+    problems = []
+    analyst, approver = env.get("INSIGHTPILOT_ANALYST_KEY"), env.get("INSIGHTPILOT_APPROVER_KEY")
+    if bool(analyst) != bool(approver):
+        problems.append("Set both INSIGHTPILOT_ANALYST_KEY and INSIGHTPILOT_APPROVER_KEY, or neither.")
+    if analyst and analyst == approver:
+        problems.append("INSIGHTPILOT_ANALYST_KEY and INSIGHTPILOT_APPROVER_KEY must be different.")
+    if settings.demo_keys and env.get("RENDER"):
+        problems.append("Demo keys are not allowed on a deployed service. Set the two INSIGHTPILOT_*_KEY variables.")
+    if not settings.db_path.is_file():
+        problems.append(f"{settings.db_path} does not exist. Run: python -m data.generate")
+    try:
+        provider_from_env(env, cache_dir=None)
+    except LLMError as error:
+        problems.append(f"LLM configuration: {error}")
+    return problems
+
+
+def startup_app() -> FastAPI:
+    """Build the app for a real server: JSON logs, and a clear refusal if the configuration is invalid."""
+    load_dotenv()
+    configure_logging()
+    try:
+        settings = settings_from_env()
+    except ValidationError as error:
+        first = error.errors()[0]
+        raise SystemExit(f"InsightPilot cannot start: {first['loc'][0]}: {first['msg']}") from error
+    problems = config_problems(settings, os.environ)
+    if problems:
+        raise SystemExit("InsightPilot cannot start:\n" + "\n".join(f"- {problem}" for problem in problems))
+    return create_app(settings)
+
+
+def database_readable(path: Path) -> bool:
+    try:
+        connection = open_readonly_database(path)
+    except Exception:  # noqa: BLE001  # any failure to open means "not ready"
+        return False
+    try:
+        connection.execute("SELECT 1 FROM orders LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return False
+    finally:
+        connection.close()
+    return True
+
+
+def summarise_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    latencies = [row["latency_seconds"] for row in rows if row["latency_seconds"] is not None]
+    by: dict[str, dict[str, int]] = {"status": {}, "mode": {}}
+    for row in rows:
+        for field, counts in by.items():
+            counts[row[field]] = counts.get(row[field], 0) + 1
+    return {
+        "requests": len(rows),
+        "by_status": by["status"],
+        "by_mode": by["mode"],
+        "latency_seconds": {"p50": percentile(latencies, 50), "p95": percentile(latencies, 95), "n": len(latencies)},
+        "prompt_tokens": sum(row["prompt_tokens"] for row in rows),
+        "completion_tokens": sum(row["completion_tokens"] for row in rows),
+        "llm_calls": sum(row["llm_calls"] for row in rows),
+        "tool_calls": sum(row["tool_calls"] for row in rows),
+        "cost_usd": sum(row["cost_usd"] for row in rows),
+    }
 
 
 def _load_provider() -> tuple[LLMProvider | None, str]:
@@ -142,60 +242,97 @@ def create_app(
     breaker = CircuitBreaker()
     executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent")
     roles_by_key = {key: role for role, key in settings.keys.items()}
+    limiter = RateLimiter()
+    router = APIRouter()
 
     app = FastAPI(title="InsightPilot", version="0.5.0", description="Agentic sales analytics for NovaRetail.")
     app.state.store = store
     app.state.breaker = breaker
     app.state.executor = executor
     app.state.http_client_factory = http_client_factory or (lambda: httpx.Client(base_url=settings.public_url))
+    app.state.limiter = limiter
+    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
+    app.add_middleware(OriginGuardMiddleware, allowed_origins=settings.allowed_origins)
+    app.add_middleware(ObservabilityMiddleware)  # added last, so it is outermost and sees every refusal
     if interrupted:
         store.audit("system", "restart_interrupted_runs", detail={"count": interrupted})
 
     def send_email(approval_id: str) -> dict[str, Any]:
         with app.state.http_client_factory() as client:
+            client.headers["X-Request-ID"] = current_request_id() or ""
             return send_report_email(store, approval_id, client, "", breaker).model_dump()
 
     def deps(chosen: LLMProvider | None, role: str) -> AgentDeps:
         return AgentDeps(settings.db_path, chosen, store, send_email, role)
 
-    def finish(request_id: str, record: RunRecord, started: float | None) -> None:
-        fields: dict[str, Any] = {
-            "status": "awaiting_approval" if record.awaiting_approval else "done",
-            "result": record.model_dump(mode="json"),
-            "trace": record.trace,
+    def stamped(request_id: str, trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{"request_id": request_id, **entry} for entry in trace]
+
+    def on_step(request_id: str, trace: list[dict[str, Any]]) -> None:
+        store.update_request(request_id, trace=stamped(request_id, trace))
+        if trace:
+            log_event("run_step", node=trace[-1].get("node"), tool=trace[-1].get("tool"), step=len(trace))
+
+    def record_metrics(request_id: str, record: RunRecord, status: str, latency: float | None) -> dict[str, Any]:
+        usage = record.response.usage
+        fields = {
+            "mode": record.response.mode,
+            "status": status,
+            "prompt_tokens": usage.prompt_tokens,
+            "completion_tokens": usage.completion_tokens,
+            "llm_calls": usage.llm_calls,
+            "cached_calls": usage.cached_calls,
+            "tool_calls": len(record.tool_calls),
+            "latency_seconds": latency,
+            "cost_usd": estimate_cost(
+                usage.prompt_tokens, usage.completion_tokens, settings.price_in_per_mtok, settings.price_out_per_mtok
+            ),
         }
+        store.record_metrics(request_id, **fields)
+        return fields
+
+    def finish(request_id: str, record: RunRecord, started: float | None) -> None:
+        status = "awaiting_approval" if record.awaiting_approval else "done"
+        record.trace = stamped(request_id, record.trace)
+        fields: dict[str, Any] = {"status": status, "result": record.model_dump(mode="json"), "trace": record.trace}
+        job = store.get_request(request_id) or {}
+        # The time spent waiting for a human is not latency, so a resumed run keeps its first measurement.
+        latency = time.monotonic() - started if started is not None else job.get("elapsed_seconds")
         if started is not None:
-            fields["elapsed_seconds"] = time.monotonic() - started
+            fields["elapsed_seconds"] = latency
         store.update_request(request_id, **fields)
+        log_event("run_finished", **record_metrics(request_id, record, status, latency))
 
     def fail(request_id: str, error: Exception) -> None:
         store.update_request(request_id, status="error", error=f"{type(error).__name__}: {error}"[:300])
         store.audit("system", "run_failed", request_id, detail={"error": type(error).__name__})
+        log_event("run_failed", error=type(error).__name__)
 
     def run_new(request_id: str, question: str, chosen: LLMProvider | None, role: str) -> None:
-        started = time.monotonic()
-        try:
-            record = stream_question(
-                question,
-                deps(chosen, role),
-                request_id,
-                lambda trace: store.update_request(request_id, trace=trace),
-                saver,
-            )
-            finish(request_id, record, started)
-        except Exception as error:  # noqa: BLE001  # a crash must reach the page, not vanish in a thread
-            fail(request_id, error)
+        with request_context(request_id):
+            started = time.monotonic()
+            log_event("run_started", role=role, mode="llm" if chosen else "fixed_plan")
+            try:
+                record = stream_question(
+                    question, deps(chosen, role), request_id, lambda trace: on_step(request_id, trace), saver
+                )
+                finish(request_id, record, started)
+            except Exception as error:  # noqa: BLE001  # a crash must reach the page, not vanish in a thread
+                fail(request_id, error)
 
     def run_resume(request_id: str, decision: dict[str, Any], role: str) -> None:
-        try:
-            finish(request_id, resume_question(deps(None, role), request_id, decision, saver), None)
-        except Exception as error:  # noqa: BLE001
-            fail(request_id, error)
+        with request_context(request_id):
+            log_event("run_resumed", role=role, action=decision.get("action"))
+            try:
+                finish(request_id, resume_question(deps(None, role), request_id, decision, saver), None)
+            except Exception as error:  # noqa: BLE001
+                fail(request_id, error)
 
     def role_of(x_api_key: str | None = Header(default=None)) -> Role:
         role = roles_by_key.get(x_api_key or "")
         if role is None:
             raise HTTPException(401, "Missing or unknown API key. Send it in the X-API-Key header.")
+        limiter.check(f"all:{role}", settings.rate_limit_per_minute)
         return role  # type: ignore[return-value]
 
     def approver_only(role: Role = Depends(role_of)) -> Role:
@@ -203,11 +340,25 @@ def create_app(
             raise HTTPException(403, "Only the approver key can do this.")
         return role
 
-    @app.get("/api/health")
+    @app.get("/health")
+    def alive() -> dict[str, str]:
+        return {"status": "alive"}
+
+    @app.get("/ready")
+    def ready() -> JSONResponse:
+        checks = {
+            "sales_db_readable": database_readable(settings.db_path),
+            "app_db_writable": store.is_writable(),
+            "llm_key_configured": provider is not None,  # a configuration check only: it makes no LLM call
+        }
+        is_ready = all(checks.values())
+        return JSONResponse({"ready": is_ready, "checks": checks}, status_code=200 if is_ready else 503)
+
+    @router.get("/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "database": settings.db_path.is_file(), "circuit": breaker.state}
 
-    @app.get("/api/config")
+    @router.get("/config")
     def config() -> dict[str, Any]:
         return {
             "llm_available": provider is not None,
@@ -218,43 +369,55 @@ def create_app(
             "demo_keys": DEMO_KEYS if settings.demo_keys else None,
         }
 
-    @app.post("/api/login")
+    @router.post("/login")
     def login(body: LoginRequest) -> dict[str, str]:
         role = roles_by_key.get(body.key)
         if role is None:
             raise HTTPException(401, "Unknown key.")
         return {"role": role}
 
-    @app.post("/api/requests", status_code=202)
+    @router.post("/requests", status_code=202)
     def ask(body: AskRequest, role: Role = Depends(role_of)) -> dict[str, str]:
         if not settings.db_path.is_file():
             raise HTTPException(503, f"{settings.db_path} does not exist. Run: python -m data.generate")
+        limiter.check(f"run:{role}", settings.run_limit_per_minute)
         chosen = provider if body.use_llm else None
         request_id = new_request_id()
+        bind_request_id(request_id)
         question = body.question.strip()
         store.create_request(request_id, question, "llm" if chosen else "fixed_plan", role)
         store.audit(role, "request_created", request_id, detail={"question": question})
         executor.submit(run_new, request_id, question, chosen, role)
         return {"request_id": request_id, "mode": "llm" if chosen else "fixed_plan"}
 
-    @app.get("/api/requests/{request_id}")
+    @router.get("/requests/{request_id}")
     def status(request_id: str, role: Role = Depends(role_of)) -> dict[str, Any]:
         job = store.get_request(request_id)
         if job is None:
             raise HTTPException(404, "Unknown request ID.")
-        return {**job, "elapsed_seconds": _elapsed(job)}
+        bind_request_id(request_id)
+        metrics = store.get_metrics(request_id)
+        if metrics:
+            metrics["cost_formula"] = cost_formula(settings.price_in_per_mtok, settings.price_out_per_mtok)
+        return {**job, "elapsed_seconds": _elapsed(job), "metrics": metrics}
 
-    @app.get("/api/approvals")
+    @router.get("/stats")
+    def stats(role: Role = Depends(role_of)) -> dict[str, Any]:
+        summary = summarise_metrics(store.all_metrics())
+        return {**summary, "cost_formula": cost_formula(settings.price_in_per_mtok, settings.price_out_per_mtok)}
+
+    @router.get("/approvals")
     def approvals(
         status: Literal["pending", "approved", "rejected"] | None = None, role: Role = Depends(role_of)
     ) -> list[dict[str, Any]]:
         return [approval.model_dump() for approval in store.list_approvals(status)]
 
-    @app.post("/api/approvals/{approval_id}")
+    @router.post("/approvals/{approval_id}")
     def decide(approval_id: str, body: DecisionRequest, role: Role = Depends(approver_only)) -> dict[str, Any]:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(404, "Unknown approval.")
+        bind_request_id(approval.request_id)
         if approval.requested_by == role:
             raise HTTPException(403, "You cannot approve a request you made yourself.")
         edited = None
@@ -275,9 +438,12 @@ def create_app(
         executor.submit(run_resume, decided.request_id, {"action": body.action, "decided_by": role}, role)
         return decided.model_dump()
 
-    @app.get("/api/audit")
+    @router.get("/audit")
     def audit(request_id: str | None = None, role: Role = Depends(approver_only)) -> list[dict[str, Any]]:
         return store.list_audit(request_id=request_id)
+
+    app.include_router(router, prefix="/v1")
+    app.include_router(router, prefix="/api", include_in_schema=False)
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
@@ -286,6 +452,3 @@ def create_app(
     app.mount("/mock", create_mock_app(store, seed=int(os.environ.get("MOCK_SEED", "0")) or None))
     app.mount("/static", StaticFiles(directory=UI_DIR), name="static")
     return app
-
-
-app = create_app() if os.environ.get("INSIGHTPILOT_NO_AUTOAPP") != "1" else None

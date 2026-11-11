@@ -10,7 +10,7 @@ services:
     region: singapore
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /api/health
+    healthCheckPath: /health
     autoDeployTrigger: "off"
     envVars:
       # Set this one yourself in the dashboard. It is a secret and is never stored in the repo.
