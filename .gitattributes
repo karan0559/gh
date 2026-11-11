@@ -1,0 +1,2 @@
+# Prompts are read with universal newlines, but keep them LF everywhere so their bytes match the LLM cache keys.
+agent/prompt_files/*.txt text eol=lf

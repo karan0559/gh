@@ -159,7 +159,14 @@ class AgentNodes:
                 "entities": entities.model_dump(mode="json"),
                 "early_answer": {"status": "blocked", "summary": f"This request was not run. {blocked}"},
                 "trace": [
-                    {"node": "interpret", "intent": "blocked", "confidence": 1.0, "entities": {}, "note": blocked}
+                    {
+                        "node": "interpret",
+                        "intent": "blocked",
+                        "confidence": 1.0,
+                        "entities": {},
+                        "note": blocked,
+                        "prompt_version": prompts.PROMPT_VERSION,
+                    }
                 ],
             }
         tally = TokenUsage()
@@ -212,6 +219,7 @@ class AgentNodes:
                     "confidence": classification.confidence,
                     "entities": _trace_entities(resolved),
                     "note": note,
+                    "prompt_version": prompts.PROMPT_VERSION,
                 }
             ],
         }
