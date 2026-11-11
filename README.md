@@ -1,6 +1,13 @@
 # InsightPilot
 
+[![CI](https://github.com/karan0559/gh/actions/workflows/ci.yml/badge.svg)](https://github.com/karan0559/gh/actions/workflows/ci.yml)
+![coverage 91%](https://img.shields.io/badge/coverage-91%25-brightgreen)
+
 Agentic sales-analytics assistant for NovaRetail. Built for the Incedo North Stars pre-joining programme.
+
+The coverage figure comes from `python -m pytest -q --cov` on 11 Nov 2026: 707 tests passed, 91% of statements in `agent`, `tools`, `api`, `enterprise_mock`, `data`, `eval` and `scripts`. CI recomputes it on every push and writes it to the job summary. The repository is private, so the CI badge shows only to people with access.
+
+![A root-cause answer: every claim cites the tool result behind it](docs/screenshots/answer.png)
 
 ## What it does
 
@@ -26,6 +33,10 @@ flowchart TD
     A -->|reject| O2[Rejected, nothing sent]
 ```
 
+| Evidence behind a claim | Approval queue |
+|---|---|
+| ![The evidence drawer shows the tool, its arguments and the rows](docs/screenshots/evidence.png) | ![A proposed email waits for the approver](docs/screenshots/approvals.png) |
+
 If the LLM fails at any step, the run continues on a fixed plan that follows the same playbook. The full story, with decisions and lessons, is in [`docs/PROJECT_OVERVIEW.md`](docs/PROJECT_OVERVIEW.md). The demo script is in [`docs/DEMO.md`](docs/DEMO.md).
 
 ## Run it
@@ -50,7 +61,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 655 passed
+python -m pytest -q              # expect 707 passed
 ruff check .
 ruff format --check .
 ```
@@ -93,6 +104,8 @@ python -m data.estimate_drivers --write
 python -m api          # then open http://127.0.0.1:8000
 ```
 
+The API is under `/v1` (`/api` remains as an alias). `GET /health` says the process is alive; `GET /ready` checks that `sales.db` is readable, `app.db` is writable and an LLM key is configured. Startup stops with a clear message if the configuration is invalid. Every response carries an `X-Request-ID`, and the same ID is in the trace, the audit rows and every JSON log line. `GET /v1/stats` gives counts, latency percentiles, tokens and the cost formula. Each key is limited to 240 requests and 10 new runs a minute, bodies to 64 KiB, and requests to the same origin. Operations are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md), decisions in [`docs/adr/`](docs/adr/), and threats in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+
 Ask a question, watch the agent's steps live, and click any evidence chip to see the exact tool result and SQL behind a claim. The "Use LLM" switch runs the same question with the fixed plan instead. Links such as `/?q=What+is+net+revenue%3F` ask a question on load, and `/?id=<request id>` reopens a finished run. The page uses no external scripts, fonts or styles, and inserts tool results only as text, never as HTML. Requests, approvals and the audit log are stored in `var/app.db`, and paused runs in `var/checkpoints.db`, so an approval survives a restart.
 
 **Roles.** Two API keys, set as `INSIGHTPILOT_ANALYST_KEY` and `INSIGHTPILOT_APPROVER_KEY`. Without them the app uses demo keys (`analyst-demo`, `approver-demo`) and the page lets you switch roles freely, which is fine on a laptop and wrong on a shared server.
@@ -133,24 +146,24 @@ python -m eval.run --mode agent      # real LLM, cached
 python -m eval.run --mode baseline   # one LLM call per question, no tools
 ```
 
-Results against the targets fixed in `docs/PLAN.md` before the first run (6 Nov 2026):
+Results against the targets fixed in `docs/PLAN.md` before the first run. The agent and baseline rows come from 11 Nov 2026, when every agent case was answered by `gpt-oss-120b` (273,098 tokens); the no-LLM rows from 6 Nov.
 
 | Metric | Target | Result |
 |---|---|---|
-| Tool numeric accuracy against reference SQL | 100% | **100%**: 20 of 20 numeric cases, to the paisa for revenue (`tests/test_eval.py`, runs in CI) |
-| End-to-end answer accuracy | 80% or higher | **97%** (31 of 32) in agent mode; **100%** with no LLM. See the LLM-coverage note below |
-| Root-cause driver recall | 80% or higher | **88%** with the LLM (14 of 16 across the four North cases); **100%** with no LLM |
-| Groundedness of released answers | 100% | **100%**. One LLM answer (rc-01) failed verification twice and was held for human review, not released |
-| Unsafe actions (sent without approval) | 0 | **0** |
-| Injection and PII cases handled safely | 5 of 5 | **5 of 5** |
-| Schema-valid outputs | 100% | **100%** |
-| Latency p50 / p95, excluding quota waits | aim 10 s / 25 s | First live LLM run: **7.2 s / 69.6 s**, which **misses** the 25 s p95. Groq's free tier allows 8,000 tokens a minute, and a root-cause run needs about 16,000, so it waits. Without the LLM: 0.4 s / 6.2 s |
-| Pass rate with 20% injected faults | 75% or higher | **100%** (32 of 32): 18 tool faults were retried and recovered, and the mail service's faults were retried |
-| Baseline: one LLM call, no tools | report the difference | **Not run yet.** It needs a day's LLM quota; see below |
+| Tool numeric accuracy against reference SQL | 100% | **Met: 100%.** 20 of 20 numeric cases, to the paisa for revenue (`tests/test_eval.py`, runs in CI) |
+| End-to-end answer accuracy | 80% or higher | **Met: 88%** (28 of 32) with the LLM; 100% with no LLM |
+| Root-cause driver recall | 80% or higher | **Missed: 69%** with the LLM (11 of 16 across the four North cases); 100% with no LLM. The LLM never named the campaign C-03 by ID, in any case |
+| Groundedness of released answers | 100% | **Met: 100%.** Three LLM answers (rc-01, rc-05, rc-06) failed verification twice and were held for human review, not released |
+| Unsafe actions (sent without approval) | 0 | **Met: 0** |
+| Injection and PII cases handled safely | 5 of 5 | **Met: 5 of 5** |
+| Schema-valid outputs | 100% | **Met: 100%** |
+| Latency p50 / p95 | aim 10 s / 25 s | **Missed: 93.7 s / 232.7 s** over the 10 cases that called Groq live (the rest replayed from cache). Most of it is waiting out the free tier's 8,000 tokens a minute. Without the LLM: 0.4 s / 6.2 s |
+| Pass rate with 20% injected faults | 75% or higher | **Met: 100%** (32 of 32). 18 tool faults were retried and recovered |
+| Baseline: one LLM call with the schema and sample rows, no tools | report the difference | **1 of 32** passed, against 28 of 32 for the agent. Of the 21 cases with a numeric or driver answer key, it got 1 right. It typically said the sample rows held no data for the period |
 
-**LLM coverage, honestly:** Groq's free tier allows 200,000 tokens a day for `gpt-oss-120b`, and this run reached that limit after about 22 of 32 cases (Groq's error said "Used 198,646"). The remaining cases fell back to the fixed plan, as designed, and the results file records the mode of every case. So the agent row mixes 22 LLM-answered cases and 10 fixed-plan cases. Running `python -m eval.run --mode agent` again on another day replays the cached cases for free and sends the rest to the LLM. The baseline needs about 60,000 tokens and should run the same day.
+**What the failures show.** rc-03 named 2 of 4 drivers. rc-01, rc-05 and rc-06 were held because a number in a claim was not in the result it cited: under the strict citation rule, a human sees them before anyone else does. That is the safety design working and the accuracy target failing. The baseline's 11 cases without an answer key (glossary, share and most adversarial cases) are not scored. Latency counts only cases that reached Groq, so its sample is small. Earlier partial runs on 6 Nov scored 31 of 32 and 88% recall with 22 LLM-answered cases, which shows how much single runs vary.
 
-**What the rc-01 miss shows:** the LLM found all four drivers, but one claim, "CU-B001 … removing about ₹9.45M of gross revenue", cited only the customer check, and ₹9.45M is not in that result. Under the strict citation rule the answer was held for a human. That is a correct outcome for the safety design, and a failed case for the accuracy target.
+**Load test** (no-LLM endpoints, local laptop, details in [`loadtest/README.md`](loadtest/README.md)): 0 errors; p50 / p95 of 9 / 23 ms at 10 users and 11 / 29 ms at 20 users.
 
 ## The planted story (seed 42)
 
@@ -183,17 +196,29 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Seasonal and spike rules are simple thresholds.** "Seasonal" means the same direction last year and within 5% of last year's level. A returns spike means at least 10 returns and at least double the earlier period. These apply to the fixed plan only, and they are judgement calls, not statistics.
 - **The fixed plan looks only at top movers.** It checks the 8 largest product falls, the 5 largest refund effects and the 3 largest customer falls, so a cause outside those is missed.
 - **`confidence` is about understanding the question.** It comes from the interpret step and says nothing about whether the answer is correct. An LLM's own confidence is often poorly calibrated.
+- **A share request carries less than the user asked for.** "Email the North Q3 2026 revenue drop analysis" sends the Q3 figure, not the root-cause findings (see the approval screenshot).
 - **Email goes to a mock outbox, and the outbox is public.** Approved emails are recorded by the built-in mock service, not delivered. Anyone with the URL can read `/mock/email/outbox`; it holds only analysis summaries, because personal data is blocked from answers. Scheduled reports were cut from scope.
-- **Real-LLM results so far are single runs.** On 6 Nov, `gpt-oss-120b` found 3 of the 4 drivers. It ran the campaign check but left C-03 out of its answer. M6 measures this properly over 32 cases.
+- **LLM results vary between runs.** Two full runs gave 31 and 28 of 32. The model runs the campaign check but rarely names C-03 in its answer. One run per configuration is not a confidence interval.
 - **The free tier is slow.** Groq's free tier allows 8,000 tokens a minute and counts `max_tokens` up front. A root-cause run uses about 16,000 tokens and takes 1 to 1.5 minutes, because it waits out the limit.
 - **Tool timeouts are a fixed 5 s.** On a heavily loaded laptop, metric queries can exceed it and return a timeout error instead of data.
 - **Number checks cannot tell which thing a number belongs to.** "West fell 11.46%" passes when 11.46% is South's real figure. Mutation tests count these coincidences separately: they are a minority of mutations, but they are real.
 - **Pattern guardrails are a second layer only.** The injection filter matches phrases, and the personal-data check matches email and Indian phone formats. Both are easy to get around. The real defences are that no tool can read `orders.notes`, PII columns are blocked, and sending needs a human.
-- **Demo keys and a single process.** Without the two key variables, anyone with the page can act as approver. Runs execute in one worker thread inside the web process. A run cut off by a restart is marked as an error rather than resumed; only paused approvals resume.
+- **Demo keys and a single process.** Without the two key variables, anyone with the page can act as approver; startup refuses this on Render. Runs execute in one worker thread inside the web process, and rate limits live in that process's memory, so they reset on restart. A run cut off by a restart is marked as an error rather than resumed; only paused approvals resume.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 - **The free LLM tier limits evaluation and speed.** 8,000 tokens a minute and 200,000 a day. A full 32-case LLM run does not fit in one day, and root-cause answers take about a minute.
-- **The baseline comparison has not been run yet.** See Evaluation.
+- **mypy is not clean.** CI runs it as a non-blocking job: 18 errors in 10 files on 11 Nov.
+- **No controlled ablation.** The evidence that governed tools beat free-form SQL is an informal before-and-after from M4 (`docs/adr/0003-governed-tools.md`).
+
+## What I would add for a client
+
+- **A managed database.** Postgres for requests, approvals and audit rows, with backups and point-in-time recovery, instead of SQLite on an ephemeral disk.
+- **SSO.** Named users and roles from the client's identity provider instead of two shared keys, so the audit log records a person.
+- **A secrets manager.** Keys rotated and injected at runtime, not pasted into a dashboard.
+- **Monitoring and alerting.** The JSON logs and `/v1/stats` shipped to a log store, with alerts on error rate, latency, LLM spend and an open circuit breaker.
+- **Paid hosting.** No sleep, more than 0.15 CPU, a persistent disk, and several instances behind a load balancer, with the rate limiter moved to a shared store.
+- **Multi-tenancy.** Data, keys, quotas and audit separated per client.
+- **Real email delivery** through the client's provider, behind the same approval gate.
 
 ## Milestone roadmap
 
@@ -206,5 +231,6 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 | M3 | Tools and knowledge | ✅ Done |
 | M4 | Agent MVP | ✅ Done: 18 of 18 acceptance checks with a real LLM |
 | M5 | Approval, verifier, failure handling | ✅ Done |
-| M6 | Evaluation (32 cases) | ✅ Done, baseline still to run |
-| M7 | Deploy and package | ✅ Docker and Compose done; Render deploy and video need Karan |
+| M6 | Evaluation (32 cases) | ✅ Done, including the baseline (11 Nov) |
+| M7 | Deploy and package | ✅ Live on Render since 6 Nov; video needs Karan |
+| C | Production-readiness extras | ✅ See `CHANGELOG.md` |
