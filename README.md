@@ -37,7 +37,7 @@ flowchart TD
 |---|---|
 | ![The evidence drawer shows the tool, its arguments and the rows](docs/screenshots/evidence.png) | ![A proposed email waits for the approver](docs/screenshots/approvals.png) |
 
-If the LLM fails at any step, the run continues on a fixed plan that follows the same playbook. The full story, with decisions and lessons, is in [`docs/PROJECT_OVERVIEW.md`](docs/PROJECT_OVERVIEW.md). The demo script is in [`docs/DEMO.md`](docs/DEMO.md).
+If the LLM fails at any step, the run continues on a fixed plan that follows the same playbook. The full story, with decisions and lessons, is in [`docs/PROJECT_OVERVIEW.md`](docs/PROJECT_OVERVIEW.md). The demo script is in [`docs/DEMO.md`](docs/DEMO.md). New here? Start with [`docs/GUIDE.md`](docs/GUIDE.md): how to start, what to show, what each part means, and what could come next.
 
 ## Run it
 
