@@ -46,7 +46,7 @@ It must also be a strong resume project for SDE-1 and ML/AI roles.
 `docs/PLAN.md` (approved 5 Nov 2026) is the current roadmap and overrides older scope in this file where they
 differ. `docs/AUDIT.md` explains why. Milestone 1 (data foundation) is complete. The data story was corrected in
 M2 of the new plan, so the drivers now match the data. M3 and M4 are done: M4 passed 18 of 18 acceptance
-checks with a real LLM on 6 Nov. Next, at Karan's request: a FastAPI web frontend. `docs/PROJECT_OVERVIEW.md`
+checks with a real LLM on 6 Nov. M5 to M7 and Batch C followed; `v1.0.0` was tagged and deployed on 11 Nov. `docs/PROJECT_OVERVIEW.md`
 is the one-page story of the project.
 
 ### Files that exist today
@@ -305,8 +305,9 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | M4 | Agent MVP | **Done** (18/18 with a real LLM) |
 | UI | FastAPI web frontend (Karan's request, 6 Nov) | **Done** |
 | M5 | Approval, verifier, failure handling | **Done** |
-| M6 | Evaluation (32 cases) | **Done** (baseline run pending quota) |
-| M7 | Deploy and package; submit by 28 Nov | **Packaging done**; Render deploy and video need Karan |
+| M6 | Evaluation (32 cases) | **Done**, including the baseline (11 Nov) |
+| M7 | Deploy and package; submit by 28 Nov | **Done**: `v1.0.0` live on Render 11 Nov; the backup video needs Karan |
+| C | Production-readiness batch | **Done**, see `CHANGELOG.md` |
 
 ### Detail for the deterministic tools (done in M3; `docs/PLAN.md` records the scope cuts, and the eval cases moved to M6)
 
