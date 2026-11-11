@@ -1,3 +1,8 @@
 # Dev/test tools — pinned so CI and local dev use identical versions
 pytest==9.1.1
 ruff==0.17.1
+pytest-cov==7.1.0
+mypy==2.4.1
+pre-commit==4.7.0
+# starlette.testclient needs httpx2; it is otherwise only pulled in indirectly by langsmith
+httpx2==2.16.0
