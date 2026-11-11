@@ -32,7 +32,7 @@ const TOOL_ICONS = {
 };
 
 const $ = (id) => document.getElementById(id);
-const auth = { role: "analyst", keys: null };  // keys come from /api/config only in demo mode
+const auth = { role: "analyst", keys: null };  // keys come from /v1/config only in demo mode
 let current = null;      // the finished run being shown
 let currentJob = null;   // the request being shown, for refreshing a pending approval
 let pollTimer = null;
@@ -103,7 +103,7 @@ async function api(path, options = {}) {
 
 async function loadConfig() {
   try {
-    const config = await api("/api/config");
+    const config = await api("/v1/config");
     const pill = $("provider");
     pill.textContent = config.llm_available ? config.provider_label : "Fixed plan (no LLM key)";
     pill.className = `pill ${config.llm_available ? "pill-good" : "pill-warn"}`;
@@ -163,7 +163,7 @@ async function submit(event) {
   if (question.length < 3 || pollTimer) return;
   startRunView(question);
   try {
-    const accepted = await api("/api/requests", {
+    const accepted = await api("/v1/requests", {
       method: "POST",
       body: JSON.stringify({ question, use_llm: $("use-llm").checked }),
     });
@@ -195,7 +195,7 @@ function startRunView(question) {
 function poll(requestId) {
   const tick = async () => {
     try {
-      const job = await api(`/api/requests/${encodeURIComponent(requestId)}`);
+      const job = await api(`/v1/requests/${encodeURIComponent(requestId)}`);
       renderStepper(job.trace);
       if (job.status === "running" && !job.result) {
         pollTimer = setTimeout(tick, POLL_MS);
@@ -670,7 +670,7 @@ function askForKey() {
   const key = window.prompt("Enter your InsightPilot API key (analyst or approver):");
   if (!key) return;
   try { sessionStorage.setItem("insightpilot-key", key.trim()); } catch (_) { /* blocked */ }
-  api("/api/login", { method: "POST", body: JSON.stringify({ key: key.trim() }) })
+  api("/v1/login", { method: "POST", body: JSON.stringify({ key: key.trim() }) })
     .then((body) => setRole(body.role))
     .catch(() => window.alert("That key was not recognised."));
 }
@@ -691,7 +691,7 @@ function watchApproval(requestId) {
   approvalTimer = setTimeout(async () => {
     if (currentJob !== requestId) return;
     try {
-      const job = await api(`/api/requests/${encodeURIComponent(requestId)}`);
+      const job = await api(`/v1/requests/${encodeURIComponent(requestId)}`);
       if (job.result) {
         current = { ...job.result, elapsed: job.elapsed_seconds };
         renderActions(current.response);
@@ -740,7 +740,7 @@ function approvalControls(approvalId, compact) {
       className: "button", type: "button", text: "Edit recipients",
       onClick: async () => {
         if (recipients.hidden) { recipients.hidden = false; recipients.focus(); return; }
-        const approval = (await api("/api/approvals")).find((item) => item.approval_id === approvalId);
+        const approval = (await api("/v1/approvals")).find((item) => item.approval_id === approvalId);
         const to = recipients.value.split(",").map((item) => item.trim()).filter(Boolean);
         send({ action: "edit", args: { ...approval.proposed_args, to }, reason: reason.value || null });
       },
@@ -755,7 +755,7 @@ function approvalControls(approvalId, compact) {
 async function decideApproval(approvalId, body, row) {
   for (const button of row.querySelectorAll("button")) button.disabled = true;
   try {
-    const decided = await api(`/api/approvals/${encodeURIComponent(approvalId)}`, { method: "POST", body: JSON.stringify(body) });
+    const decided = await api(`/v1/approvals/${encodeURIComponent(approvalId)}`, { method: "POST", body: JSON.stringify(body) });
     row.replaceChildren(el("span", { className: "approval-meta", text: `Recorded: ${decided.status}${decided.edited ? " (edited)" : ""}. The agent is resuming…` }));
     if (currentJob === decided.request_id) watchApproval(decided.request_id);
     setTimeout(() => { refreshPendingCount(); if (!$("view-approvals").hidden) loadApprovals(); }, 1500);
@@ -766,7 +766,7 @@ async function decideApproval(approvalId, body, row) {
 
 async function refreshPendingCount() {
   try {
-    const pending = await api("/api/approvals?status=pending");
+    const pending = await api("/v1/approvals?status=pending");
     const badge = $("pending-count");
     badge.hidden = pending.length === 0;
     badge.textContent = pending.length;
@@ -785,7 +785,7 @@ function showView(name) {
 async function loadApprovals() {
   const list = clear($("approval-list"));
   try {
-    const approvals = await api("/api/approvals");
+    const approvals = await api("/v1/approvals");
     if (!approvals.length) list.append(el("p", { className: "notice", text: "No approvals yet. Ask the agent to email a report to see one here." }));
     for (const approval of approvals) list.append(approvalCard(approval));
     const box = clear($("outbox"));
@@ -837,7 +837,7 @@ async function loadAudit() {
     return;
   }
   try {
-    const rows = await api("/api/audit");
+    const rows = await api("/v1/audit");
     box.append(table(
       ["at", "actor", "event", "request", "approval", "detail"],
       rows.map((row) => [row.at, row.actor, row.event, row.request_id || "—", row.approval_id || "—", JSON.stringify(row.detail)]),

@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS audit (
     audit_id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL,
     request_id TEXT, approval_id TEXT, detail_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS request_metrics (
+    request_id TEXT PRIMARY KEY, at TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
+    prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, llm_calls INTEGER NOT NULL,
+    cached_calls INTEGER NOT NULL, tool_calls INTEGER NOT NULL, latency_seconds REAL, cost_usd REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mock_emails (
     idempotency_key TEXT PRIMARY KEY, message_id TEXT NOT NULL, to_json TEXT NOT NULL, subject TEXT NOT NULL,
     body TEXT NOT NULL, sent_at TEXT NOT NULL
@@ -253,6 +258,36 @@ class AppStore:
         with self._connect() as connection:
             rows = connection.execute(f"{query} ORDER BY audit_id DESC LIMIT ?", (*params, limit)).fetchall()
         return [{**dict(row), "detail": json.loads(row["detail_json"])} for row in rows]
+
+    # Metrics
+
+    def record_metrics(self, request_id: str, **fields: Any) -> None:
+        """Store one row per request. A resumed run replaces its row, keeping the same ID."""
+        values = {"request_id": request_id, "at": now(), **fields}
+        columns, marks = ", ".join(values), ", ".join("?" for _ in values)
+        with self._connect() as connection:
+            connection.execute(
+                f"INSERT OR REPLACE INTO request_metrics ({columns}) VALUES ({marks})", tuple(values.values())
+            )
+
+    def get_metrics(self, request_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM request_metrics WHERE request_id = ?", (request_id,)).fetchone()
+        return dict(row) if row else None
+
+    def all_metrics(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return [dict(row) for row in connection.execute("SELECT * FROM request_metrics").fetchall()]
+
+    def is_writable(self) -> bool:
+        """True if a write transaction can start. It is rolled back, so nothing changes."""
+        try:
+            with self._connect() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.rollback()
+        except sqlite3.Error:
+            return False
+        return True
 
     # Mock mailbox
 

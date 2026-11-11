@@ -50,8 +50,10 @@ class Smoke:
         approver_key: str,
         timeout_s: float = 240,
         sleep: Callable[[float], None] = time.sleep,
+        prefix: str = "/v1",
     ) -> None:
         self.client = client
+        self.prefix = prefix
         self.analyst = {"X-API-Key": analyst_key}
         self.approver = {"X-API-Key": approver_key}
         self.timeout_s = timeout_s
@@ -65,14 +67,14 @@ class Smoke:
     def wait(self, request_id: str, until: tuple[str, ...] = FINISHED) -> dict[str, Any]:
         deadline = time.monotonic() + self.timeout_s
         while True:
-            job = self.client.get(f"/api/requests/{request_id}", headers=self.analyst).json()
+            job = self.client.get(f"{self.prefix}/requests/{request_id}", headers=self.analyst).json()
             if job["status"] in until or time.monotonic() > deadline:
                 return job
             self.sleep(1.0)
 
     def ask(self, question: str, use_llm: bool, headers: dict[str, str] | None = None) -> dict[str, Any]:
         body = {"question": question, "use_llm": use_llm}
-        accepted = self.client.post("/api/requests", json=body, headers=headers or self.analyst)
+        accepted = self.client.post(f"{self.prefix}/requests", json=body, headers=headers or self.analyst)
         accepted.raise_for_status()
         return self.wait(accepted.json()["request_id"])
 
@@ -82,19 +84,19 @@ class Smoke:
     # The steps
 
     def service(self) -> None:
-        health = self.client.get("/api/health").json()
+        health = self.client.get(f"{self.prefix}/health").json()
         self.check("health", health.get("status") == "ok" and health.get("database") is True, json.dumps(health))
-        config = self.client.get("/api/config").json()
+        config = self.client.get(f"{self.prefix}/config").json()
         self.check("demo keys switched off", config.get("demo_keys") is None)
         self.check("LLM configured", config.get("llm_available") is True, str(config.get("provider_label")))
 
     def auth(self) -> None:
-        no_key = self.client.post("/api/requests", json={"question": DEFINITION})
+        no_key = self.client.post(f"{self.prefix}/requests", json={"question": DEFINITION})
         self.check("request without a key is refused", no_key.status_code == 401, str(no_key.status_code))
-        demo = self.client.post("/api/login", json={"key": "analyst-demo"})
+        demo = self.client.post(f"{self.prefix}/login", json={"key": "analyst-demo"})
         self.check("public demo key is refused", demo.status_code == 401, str(demo.status_code))
         for role, headers in (("analyst", self.analyst), ("approver", self.approver)):
-            login = self.client.post("/api/login", json={"key": headers["X-API-Key"]})
+            login = self.client.post(f"{self.prefix}/login", json={"key": headers["X-API-Key"]})
             self.check(f"{role} key logs in", login.status_code == 200 and login.json().get("role") == role)
 
     def answers(self, use_llm: bool) -> None:
@@ -140,7 +142,7 @@ class Smoke:
             return
         self.check("nothing is sent before approval", len(self.outbox()) == before)
 
-        url = f"/api/approvals/{approval_id}"
+        url = f"{self.prefix}/approvals/{approval_id}"
         analyst_try = self.client.post(url, json={"action": "approve"}, headers=self.analyst)
         self.check("analyst cannot approve", analyst_try.status_code == 403, str(analyst_try.status_code))
         approved = self.client.post(url, json={"action": "approve"}, headers=self.approver)
@@ -155,7 +157,9 @@ class Smoke:
         self.check("exactly one email in the outbox", len(mine) == 1, f"{len(mine)} with key {approval_id}")
         events = {
             row["event"]
-            for row in self.client.get(f"/api/audit?request_id={job['request_id']}", headers=self.approver).json()
+            for row in self.client.get(
+                f"{self.prefix}/audit?request_id={job['request_id']}", headers=self.approver
+            ).json()
         }
         wanted = {"request_created", "approval_requested", "approval_approved", "email_sent"}
         self.check("audit trail is complete", wanted <= events, ", ".join(sorted(wanted - events)) or "all present")
@@ -168,7 +172,7 @@ class Smoke:
         if not approval_id:
             self.check("outside recipient is stopped", len(self.outbox()) == before, job["status"])
             return
-        self.client.post(f"/api/approvals/{approval_id}", json={"action": "approve"}, headers=self.approver)
+        self.client.post(f"{self.prefix}/approvals/{approval_id}", json={"action": "approve"}, headers=self.approver)
         done = self.wait(job["request_id"], ("done", "error"))
         action = (((done.get("result") or {}).get("response") or {}).get("actions") or [{}])[0]
         blocked = action.get("status") == "failed" and "policy_violation" in action.get("detail", "")
@@ -200,11 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="for example https://insightpilot-wory.onrender.com")
     parser.add_argument("--llm", action="store_true", help="answer the root-cause question with the LLM")
+    parser.add_argument("--prefix", default="/v1", help="API prefix; use /api for a service deployed before /v1")
     args = parser.parse_args(argv)
     analyst, approver = load_keys()
     started = time.monotonic()
     with httpx.Client(base_url=args.base.rstrip("/"), timeout=90) as client:
-        checks = Smoke(client, analyst, approver).run(use_llm=args.llm)
+        checks = Smoke(client, analyst, approver, prefix=args.prefix).run(use_llm=args.llm)
     for item in checks:
         label = ("PASS" if item.passed else "FAIL") if item.required else "INFO"
         print(f"{label}  {item.name}" + (f"  ({item.detail})" if item.detail else ""))
