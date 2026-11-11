@@ -61,7 +61,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 713 passed
+python -m pytest -q              # expect 719 passed
 ruff check .
 ruff format --check .
 ```
