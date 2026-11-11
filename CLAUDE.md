@@ -75,7 +75,8 @@ insightpilot/
 │   ├── graph.py                   # the LangGraph flow; limits enforced in code; state stays plain JSON for M5
 │   └── run.py                     # CLI: python -m agent.run "question"
 ├── api/
-│   ├── app.py                     # FastAPI: /api/requests (background job, polled), /api/config, /api/health, serves ui/
+│   ├── app.py                     # FastAPI: /v1/... (alias /api), /health, /ready, /v1/stats, rate limits; asgi.py is the entry point
+│   ├── middleware.py, observability.py, ratelimit.py  # request IDs and JSON logs, origin and body limits
 │   └── __main__.py                # python -m api -> http://127.0.0.1:8000
 ├── enterprise_mock/app.py         # mock mail service at /mock with fail_rate and latency_ms
 ├── ui/                            # index.html, app.css, app.js: no build step, no external assets, text-only rendering
@@ -129,7 +130,7 @@ pip install -r requirements.txt
 python -m data.generate        # writes data/sales.db; does not overwrite committed truth
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
 python -m data.estimate_drivers --write  # update data/driver_estimates.json after generator changes
-python -m pytest -q            # expect 655 passed (builds its own DB in tmp; no pre-existing sales.db needed)
+python -m pytest -q            # expect 707 passed (builds its own DB in tmp; no pre-existing sales.db needed)
 ruff check . && ruff format --check .
 ```
 
