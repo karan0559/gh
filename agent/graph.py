@@ -31,6 +31,7 @@ from agent.entities import (
     outside_data,
     resolve_periods,
     share_analysis_intent,
+    share_subject,
 )
 from agent.guardrails import injection_reason, personal_data_in
 from agent.llm import LLMError, LLMProvider, TokenUsage, ask_json
@@ -171,7 +172,7 @@ class AgentNodes:
             }
         tally = TokenUsage()
         mode, note = state["mode"], ""
-        classification = classify_by_rules(question, entities)
+        by_rules = classification = classify_by_rules(question, entities)
         if mode == "llm":
             try:
                 classification = ask_json(
@@ -185,6 +186,11 @@ class AgentNodes:
                 )
             except LLMError as error:
                 mode, note = "fixed_plan", f"LLM unavailable, using fixed plan: {error}"
+            else:
+                if classification.intent == "unknown" and by_rules.intent != "unknown":
+                    # On 17 Nov the model called "Can I see customer emails?" unknown, which the rules answer.
+                    classification = by_rules.model_copy(update={"region": classification.region})
+                    note = f"The LLM was unsure; the rules read this as {by_rules.intent}."
         requested_intent = classification.intent
         share = classification.intent == "report_share" or is_share_request(question)
         if share:
@@ -324,10 +330,23 @@ class AgentNodes:
                 "trace": [_plan_trace("plan", f"LLM unavailable, using fixed plan: {error}", fixed)],
             }
         steps = decision.steps[:MAX_STEPS_PER_TURN]
+        assessment = decision.assessment
+        if intent == "root_cause":
+            # Playbook step 1 is not left to the model: code adds any of the seasonality comparisons it left out.
+            planned = {_call_key(step.tool, step.args) for step in steps}
+            added = [
+                step
+                for step in fallback.playbook_comparisons(entities)
+                if _call_key(step.tool, step.args) not in planned
+            ]
+            if added:
+                steps = [*added, *steps]
+                note = f"Code added {len(added)} playbook comparison(s) for seasonality and peers."
+                assessment = f"{assessment.rstrip('. ')}. {note}"
         return {
             "pending_steps": _steps_json(steps),
             "usage": _usage_update(tally),
-            "trace": [_plan_trace("plan", decision.assessment, steps)],
+            "trace": [_plan_trace("plan", assessment, steps)],
         }
 
     def execute(self, state: AgentState) -> dict[str, Any]:
@@ -430,12 +449,17 @@ class AgentNodes:
         except LLMError as error:
             update = self._template_draft(intent, entities, calls, attempts, f"LLM unavailable: {error}")
             return {**update, "mode": "fixed_plan", "usage": _usage_update(tally)}
+        trace_entry: dict[str, Any] = {"node": "draft", "attempt": attempts, "findings": len(draft.findings)}
+        seasonal = fallback.seasonal_finding(entities, calls) if intent == "root_cause" else None
+        if seasonal and not any("seasonal" in finding.claim.lower() for finding in draft.findings):
+            draft = draft.model_copy(update={"findings": [*draft.findings, seasonal]})
+            trace_entry["code_added"] = "seasonal finding"
         return {
             "draft": draft.model_dump(mode="json"),
             "draft_status": "answered",
             "draft_attempts": attempts,
             "usage": _usage_update(tally),
-            "trace": [{"node": "draft", "attempt": attempts, "findings": len(draft.findings)}],
+            "trace": [trace_entry],
         }
 
     @staticmethod
@@ -462,6 +486,9 @@ class AgentNodes:
             # Policy: no personal data in answers. This fails verification like a wrong number does.
             extra = [Problem(location="answer", kind="pii", text=value) for value in leaked]
             result = result.model_copy(update={"passed": False, "problems": [*result.problems, *extra]})
+        contradiction = _seasonality_contradiction(state, draft)
+        if contradiction:
+            result = result.model_copy(update={"passed": False, "problems": [*result.problems, contradiction]})
         return {
             "verification": result.model_dump(mode="json"),
             "trace": [
@@ -574,6 +601,18 @@ class AgentNodes:
         return _with_action(response, action, entry)
 
 
+def _seasonality_contradiction(state: AgentState, draft: Draft) -> Problem | None:
+    """When code's playbook check finds the change seasonal, a claim that it is not seasonal is wrong."""
+    if state["intent"] != "root_cause" or not fallback.seasonal_finding(_entities(state), _calls(state)):
+        return None
+    texts = [("summary", draft.summary)] + [(f"findings[{i}]", f.claim) for i, f in enumerate(draft.findings)]
+    for location, text in texts:
+        phrase = fallback.denies_seasonality(text)
+        if phrase:
+            return Problem(location=location, kind="seasonality claim", text=phrase)
+    return None
+
+
 def _with_action(response: AgentResponse, action: Action, trace_entry: dict[str, Any]) -> dict[str, Any]:
     updated = response.model_copy(update={"actions": [action]})
     return {"response": updated.model_dump(mode="json"), "trace": [trace_entry]}
@@ -587,7 +626,9 @@ def _email_args(state: AgentState, response: AgentResponse) -> SendEmailArgs:
         f"Prepared by InsightPilot, request {response.request_id}. Every figure is traceable to a tool result.",
     ]
     return SendEmailArgs(
-        to=state["share_to"], subject=f"NovaRetail analysis: {state['question'][:150]}", body="\n".join(lines)
+        to=state["share_to"],
+        subject=f"NovaRetail analysis: {share_subject(state['question'])[:150]}",
+        body="\n".join(lines),
     )
 
 

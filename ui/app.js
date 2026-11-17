@@ -85,6 +85,8 @@ function recall(key) {
 
 /* ---------- API ---------- */
 
+let reaskedForKey = false;
+
 async function api(path, options = {}) {
   const key = auth.keys ? auth.keys[auth.role] : sessionKey();
   const response = await fetch(path, {
@@ -92,6 +94,11 @@ async function api(path, options = {}) {
     ...options,
   });
   const body = await response.json().catch(() => ({}));
+  if (response.status === 401 && !auth.keys && !reaskedForKey) {
+    reaskedForKey = true;
+    forgetKey();
+    askForKey("Your API key was not accepted. Enter your InsightPilot API key (analyst or approver):");
+  }
   if (!response.ok) {
     const detail = Array.isArray(body.detail) ? body.detail.map((item) => item.msg).join("; ") : body.detail;
     throw new Error(detail || `Request failed (${response.status})`);
@@ -117,8 +124,9 @@ async function loadConfig() {
       "Amounts are in INR. Fiscal year = calendar year.";
     renderExamples(config.examples);
     auth.keys = config.demo_keys;
-    if (!auth.keys && !sessionKey()) askForKey();
-    setRole(recall("insightpilot-role") || "analyst");
+    if (auth.keys) setRole(recall("insightpilot-role") || "analyst");
+    else if (sessionKey()) await confirmRole(sessionKey());
+    else await askForKey();
   } catch (error) {
     $("provider").textContent = "Service unavailable";
     $("provider").className = "pill pill-warn";
@@ -197,6 +205,11 @@ function poll(requestId) {
     try {
       const job = await api(`/v1/requests/${encodeURIComponent(requestId)}`);
       renderStepper(job.trace);
+      if (job.queue_position > 0 && !job.trace.length) {
+        $("progress-sub").textContent =
+          `Waiting for ${job.queue_position === 1 ? "an earlier LLM question" : `${job.queue_position} earlier LLM questions`} ` +
+          "to finish. The free LLM tier runs one at a time; with Use LLM off, answers take seconds.";
+      }
       if (job.status === "running" && !job.result) {
         pollTimer = setTimeout(tick, POLL_MS);
         return;
@@ -666,13 +679,39 @@ function sessionKey() {
   try { return sessionStorage.getItem("insightpilot-key"); } catch (_) { return null; }
 }
 
-function askForKey() {
-  const key = window.prompt("Enter your InsightPilot API key (analyst or approver):");
-  if (!key) return;
-  try { sessionStorage.setItem("insightpilot-key", key.trim()); } catch (_) { /* blocked */ }
-  api("/v1/login", { method: "POST", body: JSON.stringify({ key: key.trim() }) })
-    .then((body) => setRole(body.role))
-    .catch(() => window.alert("That key was not recognised."));
+function forgetKey() {
+  try { sessionStorage.removeItem("insightpilot-key"); } catch (_) { /* blocked */ }
+}
+
+async function login(key) {
+  const response = await fetch("/v1/login", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
+  });
+  if (!response.ok) return null;
+  return (await response.json()).role;
+}
+
+async function confirmRole(key) {
+  const role = await login(key).catch(() => null);
+  if (role) { setRole(role); return; }
+  forgetKey();
+  await askForKey("Your saved API key was not accepted. Enter your InsightPilot API key (analyst or approver):");
+}
+
+async function askForKey(message = "Enter your InsightPilot API key (analyst or approver):") {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const typed = window.prompt(attempt ? "That key was not recognised. Try again:" : message);
+    if (!typed) return;
+    const key = typed.trim();
+    const role = await login(key).catch(() => null);
+    if (role) {
+      try { sessionStorage.setItem("insightpilot-key", key); } catch (_) { /* blocked */ }
+      reaskedForKey = false;
+      setRole(role);
+      return;
+    }
+  }
+  window.alert("That key was not recognised. Reload the page to try again.");
 }
 
 function setRole(role) {
@@ -850,7 +889,10 @@ async function loadAudit() {
 document.addEventListener("DOMContentLoaded", () => {
   for (const button of document.querySelectorAll(".seg")) {
     button.addEventListener("click", () => {
-      if (!auth.keys) { askForKey(); return; }
+      if (!auth.keys) {
+        if (button.dataset.role !== auth.role) askForKey(`Enter the ${button.dataset.role} key to switch to ${button.dataset.role}:`);
+        return;
+      }
       setRole(button.dataset.role);
     });
   }

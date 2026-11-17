@@ -208,3 +208,21 @@ def test_groundedness_score_counts_the_share_that_passed():
     result = verify_draft(draft, [metric_call()])
     assert result.checked == 3  # two numbers and one citation
     assert result.groundedness_score == pytest.approx(2 / 3, abs=0.0001)
+
+
+@pytest.mark.parametrize(
+    ("claim", "passes"),
+    [
+        ("Refunds rose ₹0.55M.", True),  # correct rounding of ₹554,338, 0.8% off: wrongly held for review on 17 Nov
+        ("Refunds rose ₹0.554M.", True),
+        ("Refunds rose ₹0.56M.", False),  # wrong at the written precision
+        ("Refunds rose ₹0.6M.", False),  # one significant digit and 8% off
+        ("Refunds rose ₹0.5M.", False),
+    ],
+)
+def test_a_small_figure_rounded_correctly_passes(claim, passes):
+    evidence = ToolCall(
+        tool="run_sql", args={}, ok=True, evidence_id=OTHER_ID, result={"evidence_id": OTHER_ID, "value": -554338.03}
+    )
+    draft = Draft(summary="Done.", findings=[Finding(claim=claim, evidence=[OTHER_ID])])
+    assert verify_draft(draft, [evidence]).passed is passes

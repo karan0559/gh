@@ -4,6 +4,14 @@ All notable changes. Dates are 2026.
 
 ## [Unreleased]
 
+### Fixed (17 Nov, found by clicking through the live site)
+- No-LLM questions and approvals waited behind a slow LLM question, so the page looked stuck and approved emails were not sent for minutes. They now have their own workers, and a waiting LLM question says it is waiting.
+- A wrong API key was saved anyway, so every later action failed. The key is now checked before it is saved, a rejected key is asked for again, and the role comes from the server, not from another tab.
+- The number check rejected correctly rounded small amounts such as ₹0.55M for ₹554,338.
+- With the LLM, South's seasonal dip was called "not seasonal". Code now runs and enforces the playbook's seasonality check in LLM root-cause runs.
+- With the LLM, "Can I see customer emails?" got "I am not sure what is being asked". When the model says unknown and the rules are confident, the rules decide.
+- The email subject repeated the original recipient even after an approver changed it.
+
 ### Changed
 - Status notes in the docs brought up to date with the 11 Nov release and deploy.
 - `docs/GUIDE.md`: one guide to starting, demonstrating and extending the project. The API reports version 1.0.0.

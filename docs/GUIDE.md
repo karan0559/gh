@@ -55,7 +55,7 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt -r requirements.txt
 python -m data.generate          # builds data/sales.db, the synthetic sales data (about 18 MB)
-python -m pytest -q              # 719 tests, about 5 minutes
+python -m pytest -q              # 734 tests, about 5 minutes
 python -m api                    # then open http://127.0.0.1:8000
 ```
 
@@ -158,7 +158,7 @@ The brief has eight requirements. This order shows all eight in about 5 minutes.
 | **Fixed plan** | The no-LLM path: code follows the playbook and fills in template sentences. It is used when there is no key, when the LLM fails, or when **Use LLM** is off. |
 | **Draft** | The answer the LLM writes, as claims, each with evidence IDs. |
 | **Verify** | Code checks every number, date and cited ID in the draft against the tool results. If the check fails, the LLM redrafts once; if it fails again, the answer is flagged for human review. |
-| **Grounded / groundedness** | A number is grounded if it matches a cited tool result (within 0.5%, and to the precision written). Groundedness is the share of numbers that pass. |
+| **Grounded / groundedness** | A number is grounded if it is a cited tool result correctly rounded to the precision written, and within 0.5% unless it is an amount such as ₹0.55M written with two or more significant digits. Groundedness is the share of numbers that pass. |
 | **Prompt version** | A short code for the exact prompt text, recorded in every trace, so you can tell which prompts produced an answer. |
 
 ### The tools
@@ -219,7 +219,7 @@ The brief has eight requirements. This order shows all eight in about 5 minutes.
 | `enterprise_mock/` | The mock mail service |
 | `ui/` | The web page: plain HTML, CSS and JavaScript, no build step |
 | `eval/` | Test cases, reference SQL, the runner, saved LLM replies and results |
-| `tests/` | 719 automated tests |
+| `tests/` | 734 automated tests |
 | `docs/` | This guide, the demo script, the overview, the plan, the audit, the threat model, the runbook and the decision records (`adr/`) |
 | `loadtest/` | The load test and its results |
 | `scripts/` | Developer shortcuts and the app database backup tool |
