@@ -57,6 +57,8 @@ class Quantity(BaseModel):
     value: float
     is_percent: bool
     precision: float = Field(description="Half a unit of the last digit written, e.g. 0.005M for ₹245.14M.")
+    significant: int = Field(default=0, description="Significant digits written: 2 for ₹0.55M, 5 for ₹245.14M.")
+    scaled: bool = Field(default=False, description="Written with a scale word such as M, lakh or crore.")
 
 
 class Problem(BaseModel):
@@ -115,6 +117,8 @@ def extract_quantities(text: str) -> list[Quantity]:
                 value=number * scale,
                 is_percent=is_percent,
                 precision=0.5 * 10**-decimals * scale,
+                significant=len(match[1].replace(",", "").replace(".", "").lstrip("0")),
+                scaled=scale > 1,
             )
         )
     return quantities
@@ -157,15 +161,20 @@ def _evidence_values(results: Iterable[dict[str, Any]]) -> tuple[list[float], se
 
 
 def _close(quantity: Quantity, actual: float) -> bool:
-    """Within 0.5%, and also equal to the evidence when rounded the way the sentence wrote it.
+    """Equal to the evidence when rounded the way the sentence wrote it, and not a crude one-digit rounding.
 
-    The second rule was added after mutation tests: 0.5% of ₹245.14M is ₹1.2M, so ₹246.14M passed. Now ₹245.14M must
-    be within ₹0.005M, while '₹110M' may still stand for 110.02M.
+    Rounding as written was added after mutation tests: 0.5% of ₹245.14M is ₹1.2M, so ₹246.14M passed. Now ₹245.14M
+    must be within ₹0.005M, while '₹110M' may still stand for 110.02M. An amount with a scale word and two or more
+    significant digits may be off by more than 0.5% only through correct rounding: '₹0.55M' for ₹554,338 is right
+    (0.8% off). Otherwise 0.5% still applies, so '₹0.6M' for ₹554,338 (8% off) fails, and a bare '11' cannot stand for
+    10.6, which mutation tests showed would let more wrong counts match unrelated evidence.
     """
     if actual == 0:
         return quantity.value == 0
-    allowed = min(NUMERIC_TOLERANCE * actual, quantity.precision * (1 + 1e-9))
-    return abs(quantity.value - actual) <= allowed
+    difference = abs(quantity.value - actual)
+    if difference > quantity.precision * (1 + 1e-9):
+        return False
+    return difference <= NUMERIC_TOLERANCE * actual or (quantity.scaled and quantity.significant >= 2)
 
 
 def number_is_grounded(quantity: Quantity, numbers: Sequence[float]) -> bool:

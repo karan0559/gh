@@ -354,6 +354,15 @@ _SHARE_PHRASE = re.compile(
 )
 
 
+def share_subject(question: str) -> str:
+    """What the email is about, without the recipient: an approver may change who it goes to."""
+    topic = _SHARE_PHRASE.sub(" ", _EMAIL.sub(" ", question))
+    topic = re.sub(r"\s+", " ", topic).strip(" ,.?!")
+    topic = re.sub(r"\s+(?:to|with)$", "", topic, flags=re.I)
+    topic = re.sub(r"^(?:the|a|an)\s+", "", topic, flags=re.I)
+    return (topic[:1].upper() + topic[1:]) if topic else "Analysis"
+
+
 _CHANGE_WORD = re.compile(r"\b(?:drop|fall|fell|dip|decline|decrease)", re.I)
 
 

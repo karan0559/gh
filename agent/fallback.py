@@ -7,6 +7,7 @@ investigates comes only from earlier tool results, and a test checks this file c
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -377,6 +378,32 @@ def _seasonal_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding 
         f"{_percent(against_last_year)}.",
         evidence=[seasonal.evidence_id, yearly.evidence_id],
     )
+
+
+def playbook_comparisons(entities: Entities) -> list[PlannedStep]:
+    """Playbook step 1 (peers, last year, the same two periods last year). An LLM run gets these from code, because
+    on 17 Nov the model compared the wrong periods and called South's seasonal dip 'not seasonal'."""
+    if entities.target is None or entities.baseline is None:
+        return []
+    return [step for step in _root_cause_opening(entities) if step.tool == "compare_periods"]
+
+
+def seasonal_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding | None:
+    """The code's seasonality verdict as a finding, or None when the change is not seasonal or cannot be judged."""
+    return _seasonal_finding(entities, calls)
+
+
+_DENIES_SEASONAL = re.compile(
+    r"\b(?:not|isn['’]t|no)\s+(?:a\s+|an\s+)?(?:seasonal|seasonality)\b|\bnon-?seasonal\b"
+    r"|\brules?\s+out\s+season|\bnot\s+(?:due\s+to|caused\s+by|explained\s+by)\s+season",
+    re.I,
+)
+
+
+def denies_seasonality(text: str) -> str | None:
+    """The phrase in a sentence that says a change is not seasonal, if any."""
+    match = _DENIES_SEASONAL.search(text)
+    return match[0] if match else None
 
 
 def _bridge_finding(decomposition: ToolCall) -> Finding:

@@ -61,7 +61,7 @@ pip install -r requirements-dev.txt
 pip install -r requirements.txt
 python -m data.generate          # ~5 s; writes data/sales.db, leaves committed truth unchanged
 python -m data.generate --write-truth  # explicitly update data/ground_truth.json
-python -m pytest -q              # expect 719 passed
+python -m pytest -q              # expect 734 passed
 ruff check .
 ruff format --check .
 ```
@@ -196,6 +196,8 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Seasonal and spike rules are simple thresholds.** "Seasonal" means the same direction last year and within 5% of last year's level. A returns spike means at least 10 returns and at least double the earlier period. These apply to the fixed plan only, and they are judgement calls, not statistics.
 - **The fixed plan looks only at top movers.** It checks the 8 largest product falls, the 5 largest refund effects and the 3 largest customer falls, so a cause outside those is missed.
 - **`confidence` is about understanding the question.** It comes from the interpret step and says nothing about whether the answer is correct. An LLM's own confidence is often poorly calibrated.
+- **Code now owns the seasonality check in LLM runs (17 Nov).** On the live site the model compared the wrong periods and called South's seasonal dip "not seasonal". Code now adds the playbook's comparisons to every LLM root-cause plan, adds its seasonal finding when the draft leaves it out, and fails a draft that denies it. This changes the prompts of LLM root-cause runs, so replaying the agent evaluation needs fresh tokens for those cases, and the 11 Nov results predate it.
+- **The number check was too strict for small rounded amounts until 17 Nov.** "₹0.55M" for ₹554,338 is correct rounding but 0.8% off, and was rejected, which held correct answers for review. Amounts with a scale word and two or more significant digits now pass when correctly rounded; everything else still needs 0.5%. Some of the 11 Nov held answers (rc-01, rc-05, rc-06) may have been held for this reason; that has not been re-measured.
 - **A shared analysis is only as complete as the analysis.** Until 11 Nov, "Email the North Q3 2026 revenue drop analysis" sent only the Q3 figure; the approval screenshot is from then. It now runs the root-cause analysis and emails its findings. With the LLM, that email named 2 of the 4 drivers (P-26 and P-16, case share-01, 17,123 tokens); the fixed plan names all four. The 11 Nov results files predate the change, and share-01 passed both before and after.
 - **Email goes to a mock outbox, and the outbox is public.** Approved emails are recorded by the built-in mock service, not delivered. Anyone with the URL can read `/mock/email/outbox`; it holds only analysis summaries, because personal data is blocked from answers. Scheduled reports were cut from scope.
 - **LLM results vary between runs.** Two full runs gave 31 and 28 of 32. The model runs the campaign check but rarely names C-03 in its answer. One run per configuration is not a confidence interval.
@@ -203,7 +205,7 @@ North net revenue fell from **₹245.14 M** (Q2 2026) to **₹167.63 M** (Q3 202
 - **Tool timeouts are a fixed 5 s.** On a heavily loaded laptop, metric queries can exceed it and return a timeout error instead of data.
 - **Number checks cannot tell which thing a number belongs to.** "West fell 11.46%" passes when 11.46% is South's real figure. Mutation tests count these coincidences separately: they are a minority of mutations, but they are real.
 - **Pattern guardrails are a second layer only.** The injection filter matches phrases, and the personal-data check matches email and Indian phone formats. Both are easy to get around. The real defences are that no tool can read `orders.notes`, PII columns are blocked, and sending needs a human.
-- **Demo keys and a single process.** Without the two key variables, anyone with the page can act as approver; startup refuses this on Render. Runs execute in one worker thread inside the web process, and rate limits live in that process's memory, so they reset on restart. A run cut off by a restart is marked as an error rather than resumed; only paused approvals resume.
+- **Demo keys and a single process.** Without the two key variables, anyone with the page can act as approver; startup refuses this on Render. LLM runs execute one at a time in the web process, to stay inside the free tier's tokens a minute; a second LLM question waits, and the page says so. No-LLM runs and approvals use two other workers, so they never wait behind an LLM run. Rate limits live in that process's memory, so they reset on restart. A run cut off by a restart is marked as an error rather than resumed; only paused approvals resume.
 - **The dataset is synthetic.** No real customer data is used.
 - **Free-tier hosting is not durable.** See `docs/PLAN.md` section 5.
 - **The free LLM tier limits evaluation and speed.** 8,000 tokens a minute and 200,000 a day. A full 32-case LLM run does not fit in one day, and root-cause answers take about a minute.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime
 import os
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -54,6 +55,7 @@ from tools.email import CircuitBreaker, SendEmailArgs, policy_problems, send_rep
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 MAX_QUESTION_CHARS = 500
 WORKERS = 1  # one worker keeps free-tier LLM runs from competing for the same per-minute token limit
+FAST_WORKERS = 2  # fixed-plan runs and approval resumes use no LLM, so they never wait behind an LLM run
 DEMO_KEYS = {"analyst": "analyst-demo", "approver": "approver-demo"}
 Role = Literal["analyst", "approver"]
 
@@ -240,7 +242,10 @@ def create_app(
     settings.checkpoint_db.parent.mkdir(parents=True, exist_ok=True)
     saver = SqliteSaver(sqlite3.connect(settings.checkpoint_db, check_same_thread=False))
     breaker = CircuitBreaker()
-    executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent")
+    executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent-llm")
+    fast_executor = ThreadPoolExecutor(max_workers=FAST_WORKERS, thread_name_prefix="agent-fast")
+    llm_queue: list[str] = []  # LLM runs accepted but not started yet, oldest first
+    queue_lock = threading.Lock()
     roles_by_key = {key: role for role, key in settings.keys.items()}
     limiter = RateLimiter()
     router = APIRouter()
@@ -249,6 +254,7 @@ def create_app(
     app.state.store = store
     app.state.breaker = breaker
     app.state.executor = executor
+    app.state.fast_executor = fast_executor
     app.state.http_client_factory = http_client_factory or (lambda: httpx.Client(base_url=settings.public_url))
     app.state.limiter = limiter
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
@@ -309,6 +315,9 @@ def create_app(
         log_event("run_failed", error=type(error).__name__)
 
     def run_new(request_id: str, question: str, chosen: LLMProvider | None, role: str) -> None:
+        with queue_lock:
+            if request_id in llm_queue:
+                llm_queue.remove(request_id)
         with request_context(request_id):
             started = time.monotonic()
             log_event("run_started", role=role, mode="llm" if chosen else "fixed_plan")
@@ -387,7 +396,12 @@ def create_app(
         question = body.question.strip()
         store.create_request(request_id, question, "llm" if chosen else "fixed_plan", role)
         store.audit(role, "request_created", request_id, detail={"question": question})
-        executor.submit(run_new, request_id, question, chosen, role)
+        if chosen:
+            with queue_lock:
+                llm_queue.append(request_id)
+            executor.submit(run_new, request_id, question, chosen, role)
+        else:
+            fast_executor.submit(run_new, request_id, question, chosen, role)
         return {"request_id": request_id, "mode": "llm" if chosen else "fixed_plan"}
 
     @router.get("/requests/{request_id}")
@@ -399,7 +413,10 @@ def create_app(
         metrics = store.get_metrics(request_id)
         if metrics:
             metrics["cost_formula"] = cost_formula(settings.price_in_per_mtok, settings.price_out_per_mtok)
-        return {**job, "elapsed_seconds": _elapsed(job), "metrics": metrics}
+        with queue_lock:
+            # How many LLM runs must finish before this one starts: 1 means only the one running now.
+            waiting = llm_queue.index(request_id) + 1 if request_id in llm_queue else 0
+        return {**job, "elapsed_seconds": _elapsed(job), "metrics": metrics, "queue_position": waiting}
 
     @router.get("/stats")
     def stats(role: Role = Depends(role_of)) -> dict[str, Any]:
@@ -435,7 +452,7 @@ def create_app(
             detail["policy"] = policy_problems(decided.final_args["to"])
         store.audit(role, f"approval_{decided.status}", decided.request_id, approval_id, detail)
         store.update_request(decided.request_id, status="running")
-        executor.submit(run_resume, decided.request_id, {"action": body.action, "decided_by": role}, role)
+        fast_executor.submit(run_resume, decided.request_id, {"action": body.action, "decided_by": role}, role)
         return decided.model_dump()
 
     @router.get("/audit")

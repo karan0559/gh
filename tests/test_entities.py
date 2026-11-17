@@ -16,6 +16,7 @@ from agent.entities import (
     previous_period,
     resolve_periods,
     share_analysis_intent,
+    share_subject,
 )
 from agent.schemas import Classification
 
@@ -253,3 +254,10 @@ def test_sharing_a_drop_analysis_emails_the_drivers(sales_db_path, tmp_path):
     body = store.list_approvals()[0].proposed_args["body"]
     for driver in ("P-26", "C-03", "CU-B001", "P-16"):
         assert driver in body
+
+
+def test_the_email_subject_leaves_out_the_recipient():
+    # An approver can change the recipients, so a subject naming the first one would be wrong after an edit.
+    subject = share_subject("Email the North Q3 2026 revenue drop analysis to partner@outside.example")
+    assert subject == "North Q3 2026 revenue drop analysis"
+    assert share_subject("Please email this to a@novaretail.example") == "Analysis"
