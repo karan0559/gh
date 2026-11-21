@@ -23,9 +23,13 @@ SKIPPED_KEYS = frozenset({"sql", "query_executed", "params", "params_a", "params
 _MONTHS = {name: i for i, name in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _LONG_DATE = re.compile(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b")
+# Not quantities: seller and order IDs (32 hex characters, which contain digits), evidence IDs, citations, quarters,
+# halves, years, month names with a year, and star labels such as "1-2 star" or "5-star", which name a rating band.
 _NOT_A_QUANTITY = re.compile(
-    r"\bP-\d+\b|\bCU-[RB]\d+\b|\bC-\d+\b|\bQ[1-4]\b|\bFY\s*\d{2,4}\b|\b[a-z_]+#[0-9a-f]{8}\b|\bglossary:\w+\b"
-    r"|\b[A-Za-z]{3,9}\.?\s+20\d{2}\b|\b20\d{2}\b",
+    r"\b[0-9a-f]{32}\b|\b20\d{2}-(?:\d{2}|Q[1-4])\b|\bQ[1-4]\b|\bH[12]\b|\bFY\s*\d{2,4}\b|\b[a-z_]+#[0-9a-f]{8}\b"
+    r"|\bglossary:\w+\b"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+20\d{2}\b|\b20\d{2}\b"
+    r"|\b[1-5](?:\s*(?:-|to|or)\s*[1-5])?[\s-]stars?\b",
     re.I,
 )
 _NUMBER = re.compile(
@@ -78,7 +82,7 @@ _DASHES = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": 
 
 
 def normalise(text: str) -> str:
-    """Models often write P\u201126 with a non-breaking hyphen, which would hide the ID from the checks."""
+    """Models often write non-breaking hyphens and spaces, which would hide IDs and numbers from the checks."""
     return text.translate(_DASHES).replace("\u202f", " ").replace("\u00a0", " ")
 
 

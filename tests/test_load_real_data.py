@@ -251,3 +251,35 @@ def test_unexpected_header_is_refused_and_no_database_is_left(tmp_path):
         build(tmp_path / "raw", tmp_path / "olist.db")
     assert not (tmp_path / "olist.db").exists()
     assert not (tmp_path / "olist.db.building").exists()
+
+
+def test_raw_geolocation_is_profiled_then_dropped(olist):
+    profile = olist.execute("SELECT * FROM geolocation_profile").fetchone()
+    assert (profile["rows_total"], profile["zip_prefixes"], profile["rows_outside_brazil"]) == (4, 2, 1)
+    assert olist.execute("SELECT 1 FROM sqlite_master WHERE name = 'geolocation'").fetchone() is None
+
+
+def test_geolocation_can_be_kept(tmp_path):
+    write_fixture(tmp_path / "raw")
+    build(tmp_path / "raw", tmp_path / "olist.db", keep_geolocation=True)
+    connection = sqlite3.connect(tmp_path / "olist.db")
+    assert connection.execute("SELECT COUNT(*) FROM geolocation").fetchone()[0] == 4
+    connection.close()
+
+
+def test_order_seller_facts_carry_the_order_outcome(olist):
+    rows = olist.execute(
+        "SELECT seller_id, is_late, review_score, customer_state, seller_count, items_price FROM order_seller_facts"
+        " WHERE order_id = 'o2' ORDER BY seller_id"
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [("s1", 1, 1, "RJ", 2, 50.0), ("s2", 1, 1, "RJ", 2, None)]
+
+
+def test_column_metadata_lists_readable_tables_and_flags_pii(olist):
+    rows = {(row[0], row[1]): row[2] for row in olist.execute("SELECT * FROM column_metadata")}
+    assert rows[("customers", "customer_unique_id")] == 1
+    assert rows[("customers", "customer_city")] == 1
+    assert rows[("order_facts", "is_late")] == 0
+    assert rows[("order_reviews", "review_comment_message")] == 0  # blocked as free text in tools/schema.py
+    tables = {table for table, _ in rows}
+    assert not tables & {"geolocation", "zip_centroids", "load_manifest", "geolocation_profile", "column_metadata"}

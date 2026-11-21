@@ -12,8 +12,16 @@ from tools.evidence import evidence_id
 
 # Internal metadata is not analysis data.
 DENIED_TABLES = frozenset({"column_metadata"})
-# orders.notes holds free text, including planted prompt injections, so no tool can read it.
-DENIED_COLUMNS = frozenset({("orders", "notes")})
+# Free text is never readable: it is untrusted (it can carry prompt injections) and may hold personal details.
+# order_reviews holds real customer comments in the Olist data; orders.notes is the synthetic test fixture's
+# planted-injection column.
+DENIED_COLUMNS = frozenset(
+    {
+        ("order_reviews", "review_comment_title"),
+        ("order_reviews", "review_comment_message"),
+        ("orders", "notes"),
+    }
+)
 
 
 @dataclass(frozen=True)

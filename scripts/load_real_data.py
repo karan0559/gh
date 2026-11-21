@@ -224,8 +224,13 @@ def create_indexes(connection: sqlite3.Connection, table: Table) -> None:
         connection.execute(f"CREATE INDEX ix_{table.name}_{column} ON {table.name}({column})")
 
 
-def build(raw_dir: Path, db_path: Path, derive: bool = True) -> dict[str, tuple[int, int]]:
-    """Build the database from the CSVs in raw_dir. Returns {table: (rows, unparsed cells)}."""
+def build(
+    raw_dir: Path, db_path: Path, derive: bool = True, keep_geolocation: bool = False
+) -> dict[str, tuple[int, int]]:
+    """Build the database from the CSVs in raw_dir. Returns {table: (rows, unparsed cells)}.
+
+    The raw geolocation table is profiled and then dropped unless keep_geolocation is set (decision D15).
+    """
     missing = [table.file for table in TABLES if not (raw_dir / table.file).is_file()]
     if missing:
         raise FileNotFoundError(f"missing in {raw_dir}: {', '.join(missing)}. Download them from {DATASET_URL}")
@@ -249,8 +254,9 @@ def build(raw_dir: Path, db_path: Path, derive: bool = True) -> dict[str, tuple[
         if derive:
             from scripts.derive_real_data import derive_tables
 
-            derive_tables(connection)
+            derive_tables(connection, keep_geolocation=keep_geolocation)
         connection.commit()
+        connection.execute("VACUUM")
     except BaseException:
         connection.close()
         temporary.unlink(missing_ok=True)  # never leave a half-built database behind
@@ -265,10 +271,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--raw", type=Path, default=DEFAULT_RAW, help="folder holding the 9 Olist CSV files")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="SQLite file to write (replaced if present)")
     parser.add_argument("--raw-only", action="store_true", help="skip the derived tables")
+    parser.add_argument("--keep-geolocation", action="store_true", help="keep the 1M-row raw geolocation table")
     args = parser.parse_args(argv)
     started = time.perf_counter()
     try:
-        counts = build(args.raw, args.db, derive=not args.raw_only)
+        counts = build(args.raw, args.db, derive=not args.raw_only, keep_geolocation=args.keep_geolocation)
     except (FileNotFoundError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

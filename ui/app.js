@@ -15,7 +15,7 @@ const STAGES = [
   { key: "respond", label: "Answer" },
 ];
 const STAGE_TEXT = {
-  interpret: "Reading the question: intent, periods, regions and IDs.",
+  interpret: "Reading the question: intent, periods, states and seller IDs.",
   respond_early: "Answering without tools.",
   retrieve: "Looking up definitions and the analysis playbook.",
   plan: "Choosing the first tools to run.",
@@ -67,10 +67,10 @@ function formatCell(value) {
   return String(value);
 }
 
-function inr(value) {
+function brl(value) {
   if (typeof value !== "number") return formatCell(value);
   const amount = Math.abs(value);
-  const text = amount >= 1e6 ? `₹${(amount / 1e6).toFixed(2)}M` : `₹${numberFormat.format(amount)}`;
+  const text = amount >= 1e6 ? `R$${(amount / 1e6).toFixed(2)}M` : `R$${numberFormat.format(amount)}`;
   return value < 0 ? `−${text}` : text;
 }
 
@@ -120,8 +120,8 @@ async function loadConfig() {
       $("use-llm").disabled = true;
     }
     $("data-range").textContent =
-      `Data: NovaRetail synthetic sales, ${config.data_range.start} to ${config.data_range.end}. ` +
-      "Amounts are in INR. Fiscal year = calendar year.";
+      `Real Olist marketplace data, analysis window ${config.data_range.start} to ${config.data_range.end}. ` +
+      `Amounts are in BRL. ${config.attribution || ""}`;
     renderExamples(config.examples);
     auth.keys = config.demo_keys;
     if (auth.keys) setRole(recall("insightpilot-role") || "analyst");
@@ -426,7 +426,7 @@ function describe(entry) {
   switch (entry.node) {
     case "interpret": {
       const entities = entry.entities || {};
-      const facts = [entities.metric, (entities.regions || []).join(", "), entities.target, entities.baseline && `vs ${entities.baseline}`]
+      const facts = [entities.metric, (entities.states || []).join(", "), entities.target, entities.baseline && `vs ${entities.baseline}`]
         .filter(Boolean).join(" · ");
       return {
         title: `Understood: ${String(entry.intent).replace("_", " ")}`,
@@ -551,37 +551,41 @@ function table(columns, rows, options = {}) {
     if (typeof cell === "number") classes.push("num");
     if (typeof cell === "number" && cell < 0) classes.push("neg");
     if (options.flags && options.flags.includes(columns[index]) && cell === 1) classes.push("flag");
-    const shown = options.money && options.money.includes(columns[index]) ? inr(cell) : formatCell(cell);
+    const shown = options.money && options.money.includes(columns[index]) ? brl(cell) : formatCell(cell);
     return el("td", { className: classes.join(" "), text: shown });
   })));
   return el("div", { className: "table-wrap" }, el("table", {}, [el("thead", {}, head), el("tbody", {}, body)]));
 }
 
-const MONEY = ["value", "value_a", "value_b", "change", "gross_effect", "discount_effect", "refund_effect", "unassigned_value"];
+const MONEY = ["value", "value_a", "value_b", "change"];
+const STAGE_COLUMNS = ["group", "delivered", "late_pct", "late_hand_over_pct", "late_orders_with_late_hand_over_pct", "avg_carrier_leg_days", "avg_promised_days", "avg_distance_km"];
 
 function resultBlocks(tool, result) {
   if (!result) return [];
   const blocks = [];
   if (result.meaning) blocks.push(el("p", { className: "callout", text: result.meaning }));
-  const money = result.metric && !["net_revenue", "gross_revenue"].includes(result.metric) ? [] : MONEY;
+  const money = result.unit === "brl" ? MONEY : [];
+  if (result.grain_note && result.grain === "order_seller") blocks.push(el("p", { className: "callout", text: result.grain_note }));
   if (tool === "compute_metric") {
     blocks.push(block("Result", el("dl", { className: "kv" }, [
-      el("dt", { text: "Value" }), el("dd", { text: money.length ? inr(result.value) : formatCell(result.value) }),
-      el("dt", { text: "No region (separate)" }), el("dd", { text: formatCell(result.unassigned_value) }),
+      el("dt", { text: `Value (${result.unit})` }), el("dd", { text: money.length ? brl(result.value) : formatCell(result.value) }),
+      el("dt", { text: "Orders / delivered" }), el("dd", { text: `${formatCell(result.orders)} / ${formatCell(result.delivered)}` }),
     ])));
-    if (result.rows.length) blocks.push(block(`By ${result.group_by}`, table(["group", "value"], result.rows.map((row) => [row.group, row.value]), { money })));
+    if (result.rows.length) blocks.push(block(`By ${result.group_by}`, table(["group", "value", "orders", "delivered"], result.rows.map((row) => [row.group, row.value, row.orders, row.delivered]), { money })));
   } else if (tool === "compare_periods") {
     const columns = ["group", "value_a", "value_b", "change", "pct_change"];
     blocks.push(block(`Total (${result.period_a.start} → ${result.period_b.start})`, table(columns, [columns.map((key) => result.total[key])], { money })));
     if (result.rows.length) blocks.push(block(`By ${result.group_by}`, table(columns, result.rows.map((row) => columns.map((key) => row[key])), { money })));
-  } else if (tool === "decompose_change") {
-    const keys = ["value_a", "value_b", "change", "gross_effect", "discount_effect", "refund_effect"];
-    blocks.push(block("Bridge", table(keys, [keys.map((key) => result.total[key])], { money: MONEY })));
-    blocks.push(el("p", { className: "trace-text", text: "Effects are on net revenue: a positive discount effect means discounts fell, a negative refund effect means refunds rose." }));
-    for (const item of result.decompositions) {
-      const columns = ["group", "change", "gross_effect", "discount_effect", "refund_effect", "share_of_change"];
-      blocks.push(block(`By ${item.dimension}`, table(columns, item.contributions.map((row) => columns.map((key) => row[key])), { money: MONEY })));
-    }
+  } else if (tool === "explain_rate_change") {
+    const keys = ["value_a", "value_b", "change", "mix_effect", "rate_effect"];
+    blocks.push(block(`Total (${result.change_unit})`, table(keys, [keys.map((key) => result.total[key])])));
+    blocks.push(el("p", { className: "trace-text", text: result.explanation }));
+    const columns = ["group", "share_a", "share_b", "rate_a", "rate_b", "mix_effect", "rate_effect", "contribution"];
+    blocks.push(block(`By ${result.dimension}`, table(columns, result.contributions.map((row) => columns.map((key) => row[key])))));
+  } else if (tool === "check_delivery_stage") {
+    blocks.push(el("p", { className: "trace-text", text: result.population }));
+    blocks.push(block("Total", table(STAGE_COLUMNS, [STAGE_COLUMNS.map((key) => result.total[key])])));
+    if (result.rows.length) blocks.push(block(`By ${result.group_by}`, table(STAGE_COLUMNS, result.rows.map((row) => STAGE_COLUMNS.map((key) => row[key])))));
   } else if (tool === "lookup_glossary") {
     for (const hit of result.hits) blocks.push(block(hit.citation, el("p", { className: "doc-text", text: hit.text })));
   } else if (tool === "calc") {
@@ -589,7 +593,7 @@ function resultBlocks(tool, result) {
   } else if (tool === "get_schema") {
     for (const item of result.tables) blocks.push(block(item.name, table(["column", "PII", "readable"], item.columns.map((column) => [column.name, column.is_pii, column.readable]))));
   } else if (Array.isArray(result.columns)) {
-    blocks.push(block(`Rows (${result.row_count})`, table(result.columns, result.rows, { flags: ["stockout", "stopped"] })));
+    blocks.push(block(`Rows (${result.row_count})`, table(result.columns, result.rows)));
   }
   const sql = result.sql || result.query_executed;
   if (sql) {
@@ -655,7 +659,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("tab-tools").addEventListener("keydown", (event) => {
     if ((event.key === "Enter" || event.key === " ") && event.target.classList.contains("tool-row")) { event.preventDefault(); event.target.click(); }
   });
-  // Links such as /?q=Why+did+North+revenue+drop+in+Q3+2026%3F&llm=0 ask a question on load, for demos.
+  // Links such as /?q=Why+did+the+late-delivery+rate+rise+in+Q1+2018%3F&llm=0 ask a question on load, for demos.
   // /?id=r-... reopens a finished run, and &tab=trace or &evidence=<id> opens that view, for sharing results.
   const params = new URLSearchParams(window.location.search);
   loadConfig().then(() => {

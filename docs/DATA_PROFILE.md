@@ -306,7 +306,7 @@ FROM order_reviews
 
 ### Geolocation
 
-Many rows per zip prefix; distances use one averaged point per prefix (D7).
+Many rows per zip prefix; distances use one averaged point per prefix (D7). The raw table is profiled at load time and then dropped to keep the database small (D15).
 
 | rows_total | distinct_rows | zip_prefixes |
 |---|---|---|
@@ -315,9 +315,7 @@ Many rows per zip prefix; distances use one averaged point per prefix (D7).
 <details><summary>SQL</summary>
 
 ```sql
-SELECT COUNT(*) AS rows_total, (SELECT COUNT(*) FROM (SELECT DISTINCT * FROM geolocation)) AS distinct_rows,
-       COUNT(DISTINCT geolocation_zip_code_prefix) AS zip_prefixes
-FROM geolocation
+SELECT rows_total, distinct_rows, zip_prefixes FROM geolocation_profile
 ```
 
 </details>
@@ -565,15 +563,14 @@ SELECT seller_state, COUNT(*) AS sellers FROM sellers GROUP BY seller_state ORDE
 
 ### Geolocation points outside Brazil
 
-| rows_outside |
+| rows_outside_brazil |
 |---|
 | 42 |
 
 <details><summary>SQL</summary>
 
 ```sql
-SELECT COUNT(*) AS rows_outside FROM geolocation
-WHERE geolocation_lat NOT BETWEEN -33.8 AND 5.3 OR geolocation_lng NOT BETWEEN -73.99 AND -34.7
+SELECT rows_outside_brazil FROM geolocation_profile
 ```
 
 </details>

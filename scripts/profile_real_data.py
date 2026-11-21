@@ -147,10 +147,9 @@ SECTIONS: list[tuple[str, list[Check]]] = [
             ),
             Check(
                 "Geolocation",
-                "SELECT COUNT(*) AS rows_total, (SELECT COUNT(*) FROM (SELECT DISTINCT * FROM geolocation))"
-                " AS distinct_rows,\n       COUNT(DISTINCT geolocation_zip_code_prefix) AS zip_prefixes\n"
-                "FROM geolocation",
-                "Many rows per zip prefix; distances use one averaged point per prefix (D7).",
+                "SELECT rows_total, distinct_rows, zip_prefixes FROM geolocation_profile",
+                "Many rows per zip prefix; distances use one averaged point per prefix (D7). The raw table is "
+                "profiled at load time and then dropped to keep the database small (D15).",
             ),
         ],
     ),
@@ -274,8 +273,7 @@ SECTIONS: list[tuple[str, list[Check]]] = [
             ),
             Check(
                 "Geolocation points outside Brazil",
-                "SELECT COUNT(*) AS rows_outside FROM geolocation\n"
-                "WHERE geolocation_lat NOT BETWEEN -33.8 AND 5.3 OR geolocation_lng NOT BETWEEN -73.99 AND -34.7",
+                "SELECT rows_outside_brazil FROM geolocation_profile",
             ),
         ],
     ),

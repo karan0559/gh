@@ -26,6 +26,7 @@ from agent.entities import (
     classify_by_rules,
     extract_entities,
     is_share_request,
+    is_state_gap,
     merge_classification,
     missing_entity_question,
     outside_data,
@@ -39,7 +40,7 @@ from agent.registry import ToolCall, execute_tool, execute_with_retries, schema_
 from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, PlannedStep, UsageSummary
 from agent.store import AppStore
 from agent.verify import Problem, Verification, verify_draft
-from data.config import END_DATE, START_DATE
+from tools.dataset import DATA_END, DATA_START
 from tools.email import SendEmailArgs, policy_problems
 from tools.errors import ToolError
 
@@ -51,7 +52,7 @@ MIN_CONFIDENCE = 0.6
 INTERPRET_MAX_TOKENS = 800
 PLAN_MAX_TOKENS = 1500
 DRAFT_MAX_TOKENS = 2500
-_BUSINESS_ID = re.compile(r"\b(?:P-\d{2}|CU-[RB]\d{3,4}|C-\d{2})\b")
+_BUSINESS_ID = re.compile(r"\b[0-9a-f]{32}\b")  # seller IDs
 _NOT_ANSWERED = "The tools that ran do not answer this question, so no figure is given."
 _POLICY_QUESTION = re.compile(r"^\s*(?:can|may|who|should|is it allowed|are we allowed)\b", re.I)
 
@@ -189,7 +190,7 @@ class AgentNodes:
             else:
                 if classification.intent == "unknown" and by_rules.intent != "unknown":
                     # On 17 Nov the model called "Can I see customer emails?" unknown, which the rules answer.
-                    classification = by_rules.model_copy(update={"region": classification.region})
+                    classification = by_rules.model_copy(update={"state": classification.state})
                     note = f"The LLM was unsure; the rules read this as {by_rules.intent}."
         requested_intent = classification.intent
         share = classification.intent == "report_share" or is_share_request(question)
@@ -205,11 +206,14 @@ class AgentNodes:
             if entities.metric is None:
                 entities = entities.model_copy(
                     update={
-                        "metric": "net_revenue",
-                        "assumptions": [*entities.assumptions, "No metric was named, so the report uses net revenue."],
+                        "metric": "late_delivery_rate",
+                        "assumptions": [
+                            *entities.assumptions,
+                            "No measure was named, so the report uses the late-delivery rate.",
+                        ],
                     }
                 )
-        resolved = resolve_periods(merge_classification(entities, classification))
+        resolved = resolve_periods(merge_classification(entities, classification), classification.intent)
         update: dict[str, Any] = {
             "requested_intent": requested_intent,
             "share_to": resolved.emails if share else [],
@@ -245,14 +249,14 @@ class AgentNodes:
             return {
                 "status": "needs_clarification",
                 "summary": "I am not sure what is being asked.",
-                "clarifying_question": "Could you rephrase it as a question about NovaRetail's revenue, orders, "
-                "returns or policies, with a period such as 'Q3 2026'?",
+                "clarifying_question": "Could you rephrase it as a question about deliveries, reviews, "
+                "cancellations, orders or policies, with a period such as 'Q1 2018'?",
             }
         unavailable = outside_data(entities)
         if unavailable:
             return {
                 "status": "no_data",
-                "summary": f"No data for {', '.join(unavailable)}. The data covers {START_DATE} to {END_DATE}.",
+                "summary": f"No data for {', '.join(unavailable)}. The analysis window is {DATA_START} to {DATA_END}.",
             }
         question = missing_entity_question(classification.intent, entities)
         if question:
@@ -261,10 +265,12 @@ class AgentNodes:
                 "summary": "I need one more detail to answer this.",
                 "clarifying_question": question,
             }
-        if classification.intent in ("root_cause", "comparison") and entities.baseline is None:
+        compares_states = len(entities.states) > 1 and len(entities.periods) == 1
+        needs_baseline = classification.intent in ("root_cause", "comparison") and not compares_states
+        if needs_baseline and entities.baseline is None and not is_state_gap(classification.intent, entities):
             return {
                 "status": "no_data",
-                "summary": f"There is no earlier period to compare with. The data starts on {START_DATE}.",
+                "summary": f"There is no earlier period to compare with. The analysis window starts on {DATA_START}.",
             }
         return None
 
@@ -627,13 +633,13 @@ def _email_args(state: AgentState, response: AgentResponse) -> SendEmailArgs:
     ]
     return SendEmailArgs(
         to=state["share_to"],
-        subject=f"NovaRetail analysis: {share_subject(state['question'])[:150]}",
+        subject=f"Delivery operations: {share_subject(state['question'])[:150]}",
         body="\n".join(lines),
     )
 
 
 def _trace_entities(entities: Entities) -> dict[str, Any]:
-    keep = ("metric", "regions", "group_by", "product_ids", "customer_ids", "emails", "assumptions")
+    keep = ("metric", "states", "group_by", "seller_ids", "emails", "min_delivered", "stage", "assumptions")
     data = {key: getattr(entities, key) for key in keep if getattr(entities, key)}
     for name in ("target", "baseline", "last_year_target", "last_year_baseline"):
         period = getattr(entities, name)

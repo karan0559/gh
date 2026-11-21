@@ -19,8 +19,8 @@ def client_with(tmp_path, db_path, **overrides) -> TestClient:
 
 
 @pytest.fixture()
-def client(tmp_path, sales_db_path):
-    return client_with(tmp_path, sales_db_path)
+def client(tmp_path, olist_db_path):
+    return client_with(tmp_path, olist_db_path)
 
 
 # The prefix
@@ -43,23 +43,23 @@ def test_the_openapi_schema_lists_v1_only(client):
 # Rate limits
 
 
-def test_the_fourth_call_over_a_limit_of_three_gets_429(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, rate_limit_per_minute=3)
+def test_the_fourth_call_over_a_limit_of_three_gets_429(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, rate_limit_per_minute=3)
     assert [client.get("/v1/approvals", headers=ANALYST).status_code for _ in range(3)] == [200, 200, 200]
     refused = client.get("/v1/approvals", headers=ANALYST)
     assert refused.status_code == 429
     assert 1 <= int(refused.headers["retry-after"]) <= 60
 
 
-def test_each_key_has_its_own_limit(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, rate_limit_per_minute=1)
+def test_each_key_has_its_own_limit(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, rate_limit_per_minute=1)
     assert client.get("/v1/approvals", headers=ANALYST).status_code == 200
     assert client.get("/v1/approvals", headers=ANALYST).status_code == 429
     assert client.get("/v1/approvals", headers=APPROVER).status_code == 200
 
 
-def test_new_runs_have_a_tighter_limit(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, run_limit_per_minute=1)
+def test_new_runs_have_a_tighter_limit(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, run_limit_per_minute=1)
     body = {"question": QUESTION, "use_llm": False}
     first = client.post("/v1/requests", json=body, headers=ANALYST)
     assert first.status_code == 202
@@ -68,8 +68,8 @@ def test_new_runs_have_a_tighter_limit(tmp_path, sales_db_path):
     wait_for(client, first.json()["request_id"])
 
 
-def test_health_is_not_rate_limited(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, rate_limit_per_minute=1)
+def test_health_is_not_rate_limited(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, rate_limit_per_minute=1)
     assert {client.get("/health").status_code for _ in range(5)} == {200}
 
 
@@ -87,14 +87,14 @@ def test_the_window_slides():
 # Body size
 
 
-def test_a_declared_oversized_body_gets_413(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, max_body_bytes=100)
+def test_a_declared_oversized_body_gets_413(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, max_body_bytes=100)
     response = client.post("/v1/login", content=b"x" * 101, headers={"Content-Type": "application/json"})
     assert response.status_code == 413
 
 
-def test_an_oversized_chunked_body_gets_413(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, max_body_bytes=100)
+def test_an_oversized_chunked_body_gets_413(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, max_body_bytes=100)
 
     def chunks():
         for _ in range(5):
@@ -105,8 +105,8 @@ def test_an_oversized_chunked_body_gets_413(tmp_path, sales_db_path):
     assert response.status_code == 413
 
 
-def test_a_body_at_the_limit_is_accepted(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, max_body_bytes=200)
+def test_a_body_at_the_limit_is_accepted(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, max_body_bytes=200)
     assert client.post("/v1/login", json={"key": "analyst-demo"}).status_code == 200
 
 
@@ -135,7 +135,7 @@ def test_a_request_without_an_origin_is_allowed(client):
     assert client.get("/v1/config").status_code == 200
 
 
-def test_an_explicitly_allowed_origin_passes(tmp_path, sales_db_path):
-    client = client_with(tmp_path, sales_db_path, allowed_origins=["https://partner.example"])
+def test_an_explicitly_allowed_origin_passes(tmp_path, olist_db_path):
+    client = client_with(tmp_path, olist_db_path, allowed_origins=["https://partner.example"])
     assert client.get("/v1/config", headers={"Origin": "https://partner.example"}).status_code == 200
     assert client.get("/v1/config", headers={"Origin": "https://evil.example"}).status_code == 403

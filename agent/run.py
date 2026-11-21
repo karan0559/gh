@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from agent.graph import AgentDeps, RunRecord, run_question
 from agent.llm import LLMError, LLMProvider, describe_provider, parse_json_object, provider_from_env
 
-DEFAULT_DB = Path("data/sales.db")
+DEFAULT_DB = Path("data/olist.db")
 DEFAULT_RUNS_DIR = Path("runs")
 
 
@@ -55,11 +55,15 @@ def save_run(record: RunRecord, runs_dir: Path) -> Path:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ask InsightPilot a question about NovaRetail's sales.")
+    parser = argparse.ArgumentParser(
+        description="Ask InsightPilot a question about marketplace deliveries (Olist data)."
+    )
     parser.add_argument("question", nargs="?", help="The question, in quotes.")
     parser.add_argument("--no-llm", action="store_true", help="Use the fixed plan and template answer, with no LLM.")
     parser.add_argument("--check-llm", action="store_true", help="Check the provider configuration, then exit.")
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="Path to sales.db.")
+    parser.add_argument(
+        "--db", type=Path, default=DEFAULT_DB, help="Path to olist.db (python scripts/load_real_data.py builds it)."
+    )
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR, help="Where to save the full run.")
     return parser
 
@@ -80,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Give a question in quotes, or use --check-llm.", file=sys.stderr)
         return 2
     if not arguments.db.is_file():
-        print(f"{arguments.db} does not exist. Run: python -m data.generate", file=sys.stderr)
+        print(f"{arguments.db} does not exist. Run: python scripts/load_real_data.py", file=sys.stderr)
         return 2
     if provider is None and not arguments.no_llm:
         print("No LLM key found, so this run uses the fixed plan.", file=sys.stderr)

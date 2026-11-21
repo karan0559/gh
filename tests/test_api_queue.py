@@ -35,20 +35,20 @@ def submit(client: TestClient, question: str, use_llm: bool) -> str:
     return accepted.json()["request_id"]
 
 
-def test_fixed_plan_runs_and_approvals_do_not_wait_behind_an_llm_run(tmp_path, sales_db_path):
+def test_fixed_plan_runs_and_approvals_do_not_wait_behind_an_llm_run(tmp_path, olist_db_path):
     provider = BlockingProvider()
-    app = create_app(settings_for(tmp_path, sales_db_path), provider=provider, load_env=False)
+    app = create_app(settings_for(tmp_path, olist_db_path), provider=provider, load_env=False)
     client = TestClient(app)
     app.state.http_client_factory = lambda: TestClient(app)
     try:
-        slow = submit(client, "Why did North net revenue drop in Q3 2026?", use_llm=True)
+        slow = submit(client, "Why did the late-delivery rate rise in Q1 2018?", use_llm=True)
         assert provider.started.wait(30), "the LLM run never started"
-        queued = submit(client, "Why did South net revenue dip in Q3 2026?", use_llm=True)
+        queued = submit(client, "Why are deliveries to RJ late so much more often than deliveries to MG?", use_llm=True)
         assert client.get(f"/v1/requests/{queued}", headers=ANALYST).json()["queue_position"] == 1
         assert client.get(f"/v1/requests/{slow}", headers=ANALYST).json()["queue_position"] == 0
 
         # While the LLM run is stuck, a no-LLM question answers and an approval sends its email.
-        quick = wait_for(client, submit(client, "What was North net revenue in Q3 2026?", use_llm=False))
+        quick = wait_for(client, submit(client, "What was the late-delivery rate in Q1 2018?", use_llm=False))
         assert quick["status"] == "done"
         share = wait_for(client, submit(client, SHARE_INSIDE, use_llm=False))
         approval_id = share["result"]["response"]["actions"][0]["approval_id"]
@@ -64,8 +64,8 @@ def test_fixed_plan_runs_and_approvals_do_not_wait_behind_an_llm_run(tmp_path, s
         assert wait_for(client, request_id)["status"] == "done"
 
 
-def test_a_finished_run_reports_no_queue(tmp_path, sales_db_path):
-    app = create_app(settings_for(tmp_path, sales_db_path), provider=None, load_env=False)
+def test_a_finished_run_reports_no_queue(tmp_path, olist_db_path):
+    app = create_app(settings_for(tmp_path, olist_db_path), provider=None, load_env=False)
     client = TestClient(app)
     job = wait_for(client, submit(client, "What is net revenue?", use_llm=False))
     assert job["queue_position"] == 0

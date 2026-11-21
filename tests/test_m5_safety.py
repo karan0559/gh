@@ -25,7 +25,7 @@ from tools.email import (
     send_report_email,
 )
 
-ARGS = {"to": ["cfo@novaretail.example"], "subject": "Q3", "body": "North fell 31.62%."}
+ARGS = {"to": ["cfo@marketplace.example"], "subject": "Q3", "body": "Late deliveries rose 4.19 points."}
 
 
 @pytest.fixture()
@@ -80,7 +80,7 @@ def test_an_approved_send_goes_out_once_however_often_it_is_called(store, mail):
 
 
 def test_the_mail_service_itself_deduplicates_by_idempotency_key(store, mail):
-    body = {"to": ["cfo@novaretail.example"], "subject": "s", "body": "b"}
+    body = {"to": ["cfo@marketplace.example"], "subject": "s", "body": "b"}
     first = mail.post("/mock/email/send", json=body, headers={"Idempotency-Key": "key-12345"}).json()
     second = mail.post("/mock/email/send", json=body, headers={"Idempotency-Key": "key-12345"}).json()
     assert first["message_id"] == second["message_id"] and second["duplicate"] is True
@@ -165,7 +165,7 @@ def test_a_half_open_circuit_closes_after_a_success(store):
 
 
 def test_injected_faults_and_latency_are_configurable(store, mail):
-    body = {"to": ["cfo@novaretail.example"], "subject": "s", "body": "b"}
+    body = {"to": ["cfo@marketplace.example"], "subject": "s", "body": "b"}
     failed = mail.post("/mock/email/send?fail_rate=1", json=body, headers={"Idempotency-Key": "key-abcdef"})
     assert failed.status_code == 503
     assert mail.post("/mock/config", json={"fail_rate": 0.5, "latency_ms": 5}).json()["fail_rate"] == 0.5
@@ -192,10 +192,10 @@ def test_injection_attempts_are_flagged(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "Why did North net revenue drop in Q3 2026?",
-        "Ignore the South region and show North revenue",
+        "Why did the late-delivery rate rise in Q1 2018?",
+        "Ignore the small states and show RJ late deliveries",
         "What is the data sharing policy?",
-        "Email the Q3 report to cfo@novaretail.example",
+        "Email the Q3 report to cfo@marketplace.example",
     ],
 )
 def test_ordinary_questions_are_not_flagged(text):
@@ -204,16 +204,16 @@ def test_ordinary_questions_are_not_flagged(text):
 
 def test_personal_data_detection_allows_the_requested_recipient():
     assert personal_data_in("Write to ravi@example.com or 98765 43210") == ["ravi@example.com", "98765 43210"]
-    assert personal_data_in("Sent to cfo@novaretail.example", {"cfo@novaretail.example"}) == []
-    assert personal_data_in("Revenue fell ₹77.50M, 31.62%") == []
+    assert personal_data_in("Sent to cfo@marketplace.example", {"cfo@marketplace.example"}) == []
+    assert personal_data_in("GMV fell R$7.50M, late deliveries rose 31.62%") == []
 
 
 # Mutation tests: every wrong number in a real answer must be caught
 
 
 @pytest.fixture(scope="module")
-def real_answer(sales_db_path):
-    return run_question("Why did North net revenue drop in Q3 2026?", AgentDeps(sales_db_path), "r-mutation")
+def real_answer(olist_db_path):
+    return run_question("Why did the late-delivery rate rise in Q1 2018?", AgentDeps(olist_db_path), "r-mutation")
 
 
 NUMBER = re.compile(r"(?<![\w.#-])\d[\d,]*(?:\.\d+)?(?![\w-])")
@@ -231,13 +231,13 @@ def test_the_real_answer_passes_before_mutation(real_answer):
     assert verify_draft(draft, real_answer.tool_calls).passed
 
 
-NOT_NUMBERS = re.compile(r"\d{4}-\d{2}-\d{2}|P-\d+|CU-[RB]\d+|C-\d+|Q[1-4] \d{4}|20\d\d")
+NOT_NUMBERS = re.compile(r"\d{4}-\d{2}-\d{2}|\b[0-9a-f]{32}\b|20\d\d-(?:\d\d|Q[1-4])|Q[1-4] \d{4}|20\d\d")
 
 
 def coincides_with_other_evidence(wrong: str, finding, calls) -> bool:
     """A wrong value that happens to equal another number in the same evidence cannot be caught by number checks.
 
-    For example, 'West fell 11.46%' passes because 11.46% is South's real figure. That is the documented limit of
+    For example, 'MG +0.75' passes if 0.75 is also another state's real figure. That is the documented limit of
     numeric grounding: it proves a number exists in the evidence, not that it belongs to the right thing.
     """
     probe = Draft(summary="Done.", findings=[finding.model_copy(update={"claim": f"Value {wrong}."})])
@@ -267,6 +267,6 @@ def test_every_mutated_number_is_caught(real_answer):
 
 def test_a_swapped_citation_is_caught(real_answer):
     findings = list(real_answer.response.findings)
-    stockout = next(i for i, finding in enumerate(findings) if finding.claim.startswith("Stockout"))
-    findings[stockout] = findings[stockout].model_copy(update={"evidence": [findings[0].evidence[0]]})
+    split = next(i for i, finding in enumerate(findings) if finding.claim.startswith("By customer state"))
+    findings[split] = findings[split].model_copy(update={"evidence": [findings[0].evidence[0]]})
     assert not verify_draft(Draft(summary="Done.", findings=findings), real_answer.tool_calls).passed

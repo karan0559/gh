@@ -1,4 +1,6 @@
-"""``app.db``: requests, approvals, the audit log and the mock mailbox. Separate from the read-only ``sales.db``.
+"""``app.db``: requests, approvals, the audit log and the mock mailbox.
+
+Separate from the read-only analysis database (``olist.db``).
 
 Every state change that matters for safety is a single conditional UPDATE, so two clicks on "approve" or two
 workers cannot both win. Each call opens its own connection, so the store is safe to share across threads.

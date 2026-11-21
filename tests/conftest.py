@@ -1,8 +1,11 @@
 """
 tests/conftest.py – session-scoped fixtures for the InsightPilot test suite.
 
-The db_conn fixture always builds a fresh database in a temp directory so
-tests are fully independent of any pre-existing data/sales.db.
+olist_db_path builds a small database in the real Olist format from data/olist_fixture.py, with no real data, so
+tests and CI never need the Kaggle download. The tools, agent and API run on it.
+
+sales_db_path builds the old synthetic NovaRetail database. It is kept only as a fixture for the generator's own
+tests and for schema-independent checks (the read-only helper and the SQL guard's adversarial cases).
 
 The truth fixture loads the COMMITTED data/ground_truth.json, which is the
 single source of truth for expected numbers. If the generator changes, run
@@ -21,6 +24,33 @@ from data.config import DEFAULT_SEED
 from tools.db import open_readonly_database
 
 COMMITTED_TRUTH = Path("data/ground_truth.json")
+
+
+@pytest.fixture(scope="session")
+def olist_db_path(tmp_path_factory) -> Path:
+    """Build the Olist-format fixture database once per session."""
+    from data.olist_fixture import write_fixture
+    from scripts.load_real_data import build
+
+    folder = tmp_path_factory.mktemp("olist")
+    build(write_fixture(folder / "raw"), folder / "olist.db")
+    return folder / "olist.db"
+
+
+@pytest.fixture(scope="session")
+def olist_conn(olist_db_path):
+    """A plain connection for independent raw-SQL checks on the fixture."""
+    conn = sqlite3.connect(str(olist_db_path))
+    yield conn
+    conn.close()
+
+
+@pytest.fixture(scope="session")
+def olist_ro(olist_db_path):
+    """The read-only connection the tools use in production, on the fixture."""
+    conn = open_readonly_database(olist_db_path)
+    yield conn
+    conn.close()
 
 
 @pytest.fixture(scope="session")
