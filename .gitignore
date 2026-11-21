@@ -22,3 +22,8 @@ var/
 coverage.xml
 .mypy_cache/
 backups/
+# Real public dataset (Olist, Kaggle): raw CSVs and the database built from them are never committed.
+# Download them yourself and run `python scripts/load_real_data.py` (see docs/DATA_PROFILE.md).
+dataset/
+data/raw/
+data/olist.db
