@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 import time
 from pathlib import Path
 
@@ -11,11 +12,23 @@ from fastapi.testclient import TestClient
 
 from api.app import DEMO_KEYS, UI_DIR, Settings, create_app
 
-QUESTION = "What was North net revenue in Q3 2026?"
-SHARE_INSIDE = "Email the North Q3 2026 net revenue report to cfo@novaretail.example"
-SHARE_OUTSIDE = "Email the North Q3 2026 net revenue report to partner@outside.example"
+QUESTION = "What was the late-delivery rate in Q1 2018?"
+SHARE_INSIDE = "Email the Q1 2018 late-delivery report to cfo@marketplace.example"
+SHARE_OUTSIDE = "Email the Q1 2018 late-delivery report to partner@outside.example"
 ANALYST = {"X-API-Key": DEMO_KEYS["analyst"]}
 APPROVER = {"X-API-Key": DEMO_KEYS["approver"]}
+
+
+def q1_2018_late_rate(db: Path) -> str:
+    """The expected figure, from raw SQL over the raw orders table rather than the tools."""
+    connection = sqlite3.connect(db)
+    delivered, late = connection.execute(
+        "SELECT COUNT(*), SUM(date(order_delivered_customer_date) > date(order_estimated_delivery_date)) FROM orders"
+        " WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"
+        " AND date(order_purchase_timestamp) BETWEEN '2018-01-01' AND '2018-03-31'"
+    ).fetchone()
+    connection.close()
+    return f"{100 * late / delivered:.2f}%"
 
 
 def settings_for(tmp: Path, sales_db: Path) -> Settings:
@@ -37,8 +50,8 @@ def make_client(tmp: Path, sales_db: Path) -> TestClient:
 
 
 @pytest.fixture()
-def client(tmp_path, sales_db_path) -> TestClient:
-    return make_client(tmp_path, sales_db_path)
+def client(tmp_path, olist_db_path) -> TestClient:
+    return make_client(tmp_path, olist_db_path)
 
 
 def wait_for(client: TestClient, request_id: str, until: tuple[str, ...] = ("done", "error", "awaiting_approval")):
@@ -92,12 +105,12 @@ def test_login_reports_the_role(client):
     assert client.post("/api/login", json={"key": "wrong"}).status_code == 401
 
 
-def test_a_question_runs_to_a_validated_answer(client):
+def test_a_question_runs_to_a_validated_answer(client, olist_db_path):
     job = ask(client, QUESTION)
     assert job["status"] == "done"
     response = job["result"]["response"]
     assert response["status"] == "answered"
-    assert "₹167.63M" in response["summary"]
+    assert q1_2018_late_rate(olist_db_path) in response["summary"]
     assert job["trace"][0]["node"] == "interpret"
 
 
@@ -119,7 +132,7 @@ def test_a_missing_database_is_a_clear_503(tmp_path):
 # The approval flow
 
 
-def test_a_share_request_pauses_for_approval_and_sends_nothing(client):
+def test_a_share_request_pauses_for_approval_and_sends_nothing(client, olist_db_path):
     job = ask(client, SHARE_INSIDE)
     assert job["status"] == "awaiting_approval"
     action = pending_action(job)
@@ -127,8 +140,8 @@ def test_a_share_request_pauses_for_approval_and_sends_nothing(client):
     assert outbox(client) == []
     pending = client.get("/api/approvals?status=pending", headers=ANALYST).json()
     assert [item["approval_id"] for item in pending] == [action["approval_id"]]
-    assert pending[0]["proposed_args"]["to"] == ["cfo@novaretail.example"]
-    assert "₹167.63M" in pending[0]["proposed_args"]["body"]
+    assert pending[0]["proposed_args"]["to"] == ["cfo@marketplace.example"]
+    assert q1_2018_late_rate(olist_db_path) in pending[0]["proposed_args"]["body"]
 
 
 def test_an_analyst_cannot_approve(client):
@@ -150,7 +163,7 @@ def test_approval_sends_exactly_one_email_and_is_audited(client):
     action = done["result"]["response"]["actions"][0]
     assert action["status"] == "sent", action
     emails = outbox(client)
-    assert len(emails) == 1 and emails[0]["to"] == ["cfo@novaretail.example"]
+    assert len(emails) == 1 and emails[0]["to"] == ["cfo@marketplace.example"]
     assert emails[0]["idempotency_key"] == approval_id
     events = [row["event"] for row in client.get(f"/api/audit?request_id={job['request_id']}", headers=APPROVER).json()]
     assert {"request_created", "approval_requested", "approval_approved", "email_sent"} <= set(events)
@@ -189,11 +202,11 @@ def test_an_outside_recipient_is_flagged_and_blocked_even_if_approved(client):
 def test_an_approver_can_edit_the_recipient_and_the_edit_is_what_is_sent(client):
     job = ask(client, SHARE_OUTSIDE)
     approval = client.get("/api/approvals?status=pending", headers=APPROVER).json()[0]
-    edited = {**approval["proposed_args"], "to": ["partner-desk@novaretail.example"]}
+    edited = {**approval["proposed_args"], "to": ["partner-desk@marketplace.example"]}
     assert decide(client, approval["approval_id"], {"action": "edit", "args": edited}).status_code == 200
     done = wait_for(client, job["request_id"], ("done", "error"))
     assert done["result"]["response"]["actions"][0]["status"] == "sent"
-    assert outbox(client)[0]["to"] == ["partner-desk@novaretail.example"]
+    assert outbox(client)[0]["to"] == ["partner-desk@marketplace.example"]
 
 
 def test_edited_arguments_are_validated(client):
@@ -204,14 +217,14 @@ def test_edited_arguments_are_validated(client):
     assert response.status_code == 422
 
 
-def test_a_paused_approval_survives_a_restart(tmp_path, sales_db_path):
+def test_a_paused_approval_survives_a_restart(tmp_path, olist_db_path):
     """Kill the process while an approval is pending, start a new one on the same files, and approve there."""
-    first = make_client(tmp_path, sales_db_path)
+    first = make_client(tmp_path, olist_db_path)
     job = ask(first, SHARE_INSIDE)
     approval_id = pending_action(job)["approval_id"]
     del first  # the old app, its worker and its connections are gone
 
-    second = make_client(tmp_path, sales_db_path)
+    second = make_client(tmp_path, olist_db_path)
     assert second.get(f"/api/requests/{job['request_id']}", headers=ANALYST).json()["status"] == "awaiting_approval"
     assert decide(second, approval_id, {"action": "approve"}).status_code == 200
     done = wait_for(second, job["request_id"], ("done", "error"))
@@ -219,12 +232,12 @@ def test_a_paused_approval_survives_a_restart(tmp_path, sales_db_path):
     assert len(outbox(second)) == 1
 
 
-def test_a_run_cut_off_by_a_restart_is_reported_not_lost(tmp_path, sales_db_path):
+def test_a_run_cut_off_by_a_restart_is_reported_not_lost(tmp_path, olist_db_path):
     from agent.store import AppStore
 
     store = AppStore(tmp_path / "app.db")
     store.create_request("r-cut", "q", "fixed_plan", "analyst")
-    client = make_client(tmp_path, sales_db_path)
+    client = make_client(tmp_path, olist_db_path)
     job = client.get("/api/requests/r-cut", headers=ANALYST).json()
     assert (job["status"], job["error"]) == ("error", "Interrupted by a restart.")
 

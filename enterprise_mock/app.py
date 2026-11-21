@@ -31,7 +31,7 @@ class FaultConfig(BaseModel):
 
 
 def create_mock_app(store: AppStore, seed: int | None = None) -> FastAPI:
-    app = FastAPI(title="NovaRetail mock mail service")
+    app = FastAPI(title="Mock enterprise services: mail and tickets")
     faults = FaultConfig()
     rng = random.Random(seed)
 

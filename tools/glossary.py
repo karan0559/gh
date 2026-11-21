@@ -1,4 +1,4 @@
-"""The ``lookup_glossary`` tool: keyword search over NovaRetail's definitions, policies and playbook.
+"""The ``lookup_glossary`` tool: keyword search over the delivery-operations definitions, policies and playbook.
 
 Uses SQLite FTS5, or a small keyword scorer where the SQLite build has no FTS5. A small corpus of
 exact business terms does not need embeddings, and every hit can be cited by its document ID.

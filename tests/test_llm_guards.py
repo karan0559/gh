@@ -1,75 +1,112 @@
-"""Code guards around the LLM, added after the 17 Nov live run: playbook step 1 and an unsure classifier."""
+"""Code guards around the LLM, added after the 17 Nov live run: playbook step 1 and an unsure classifier.
+
+Neither the real data nor the fixture has a seasonal change to test against, so the seasonality rules are checked on
+constructed comparison results here, and on the graph with a scripted model.
+"""
 
 from __future__ import annotations
 
 import json
 
-from agent.fallback import denies_seasonality
-from tests.test_agent_graph import ScriptedLLM, decision, evidence_ids, run, step
+from agent.entities import extract_entities, resolve_periods
+from agent.fallback import denies_seasonality, seasonal_finding
+from agent.graph import _seasonality_contradiction
+from agent.registry import ToolCall
+from agent.schemas import Draft, Finding
+from tests.test_agent_graph import ScriptedLLM, decision, run, step
 
-SOUTH = "Why did South net revenue dip in Q3 2026?"
-Q2 = {"start": "2026-04-01", "end": "2026-06-30"}
-Q3 = {"start": "2026-07-01", "end": "2026-09-30"}
-
-
-def south_classification() -> str:
-    return json.dumps({"intent": "root_cause", "confidence": 0.95, "metric": "net_revenue", "region": "South"})
-
-
-def only_decompose() -> str:
-    """Like the live run, the model plans its own checks and leaves out last year's Q2 to Q3 comparison."""
-    args = {"period_a": Q2, "period_b": Q3, "filters": {"region": "South"}, "dimensions": ["product"], "top_n": 5}
-    return decision(step("decompose_change", args))
+HEADLINE = "Why did the late-delivery rate rise in Q2 2018?"
+PLAIN_DRAFT = json.dumps({"summary": "Done.", "findings": [], "citations": []})
 
 
-def draft_saying(summary: str):
-    def respond(prompt: str) -> str:
-        cited = evidence_ids(prompt, "compare_periods")[:1]
-        return json.dumps(
-            {"summary": summary, "findings": [{"claim": "South fell 11.46%.", "evidence": cited}], "citations": []}
+def entities():
+    return resolve_periods(extract_entities(HEADLINE), "root_cause")
+
+
+def comparison(evidence: str, a: tuple[str, str], b: tuple[str, str], value_a: float, value_b: float) -> ToolCall:
+    change = round(value_b - value_a, 4)
+    return ToolCall(
+        tool="compare_periods",
+        args={},
+        ok=True,
+        evidence_id=evidence,
+        result={
+            "evidence_id": evidence,
+            "metric": "late_delivery_rate",
+            "unit": "percent",
+            "period_a": {"start": a[0], "end": a[1]},
+            "period_b": {"start": b[0], "end": b[1]},
+            "group_by": None,
+            "total": {"group": "total", "value_a": value_a, "value_b": value_b, "change": change,
+                      "pct_change": round(change / value_a * 100, 4)},
+            "rows": [],
+        },
+    )  # fmt: skip
+
+
+Q1_17, Q2_17 = ("2017-01-01", "2017-03-31"), ("2017-04-01", "2017-06-30")
+Q1_18, Q2_18 = ("2018-01-01", "2018-03-31"), ("2018-04-01", "2018-06-30")
+
+
+def calls(last_year_rise: float, against_last_year: float) -> list[ToolCall]:
+    """Q1 to Q2 2018 rises 1 point; Q1 to Q2 2017 rose by last_year_rise; Q2 2018 is against_last_year above Q2 2017."""
+    q2_17 = 5.0 * (1 + against_last_year / 100) ** -1
+    return [
+        comparison("compare_periods#00000001", Q1_18, Q2_18, 4.0, 5.0),
+        comparison("compare_periods#00000002", Q1_17, Q2_17, q2_17 - last_year_rise, q2_17),
+        comparison("compare_periods#00000003", Q2_17, Q2_18, q2_17, 5.0),
+    ]
+
+
+def test_a_repeat_of_last_years_move_at_the_same_level_is_seasonal():
+    finding = seasonal_finding(entities(), calls(last_year_rise=1.0, against_last_year=2.0))
+    assert finding is not None and finding.claim.startswith("This looks seasonal")
+    assert set(finding.evidence) == {"compare_periods#00000002", "compare_periods#00000003"}
+
+
+def test_a_move_that_did_not_happen_last_year_is_not_seasonal():
+    assert seasonal_finding(entities(), calls(last_year_rise=-1.0, against_last_year=2.0)) is None
+
+
+def test_a_level_far_from_last_year_is_not_seasonal():
+    assert seasonal_finding(entities(), calls(last_year_rise=1.0, against_last_year=40.0)) is None
+
+
+def test_calling_a_seasonal_change_not_seasonal_fails_verification():
+    state = {
+        "intent": "root_cause",
+        "entities": entities().model_dump(mode="json"),
+        "tool_calls": [call.model_dump(mode="json") for call in calls(1.0, 2.0)],
+    }
+    wrong = Draft(summary="It rose, and the change is not seasonal.", findings=[])
+    problem = _seasonality_contradiction(state, wrong)
+    assert problem is not None and (problem.location, problem.kind) == ("summary", "seasonality claim")
+    right = Draft(summary="It rose.", findings=[Finding(claim="It looks seasonal.", evidence=["x"])])
+    assert _seasonality_contradiction(state, right) is None
+
+
+def test_code_adds_the_comparisons_the_model_left_out(olist_db_path):
+    """The model plans only a seller split. Code adds the change itself and last year's comparison."""
+    q1, q2 = {"start": "2018-01-01", "end": "2018-03-31"}, {"start": "2018-04-01", "end": "2018-06-30"}
+    only_split = decision(
+        step(
+            "explain_rate_change",
+            {"metric": "late_delivery_rate", "period_a": q1, "period_b": q2, "dimension": "seller"},
         )
-
-    return respond
-
-
-def test_code_adds_the_seasonality_comparisons_the_model_left_out(sales_db_path):
-    provider = ScriptedLLM(interpret=[south_classification()], plan=[only_decompose()], draft=[draft_saying("Done.")])
-    record = run(SOUTH, sales_db_path, provider)
+    )
+    classification = json.dumps({"intent": "root_cause", "confidence": 0.95, "metric": "late_delivery_rate"})
+    record = run(
+        HEADLINE, olist_db_path, ScriptedLLM(interpret=[classification], plan=[only_split], draft=[PLAIN_DRAFT])
+    )
     plan = next(entry for entry in record.trace if entry["node"] == "plan")
     assert "Code added 3 playbook comparison(s)" in plan["assessment"]
-    compared = [call.args for call in record.tool_calls if call.tool == "compare_periods"]
-    assert {"start": "2025-04-01", "end": "2025-06-30"} in [args["period_a"] for args in compared]
+    compared = [call.args["period_a"] for call in record.tool_calls if call.tool == "compare_periods"]
+    assert {"start": "2017-01-01", "end": "2017-03-31"} in compared  # the same two quarters a year earlier
 
 
-def test_a_draft_that_leaves_out_seasonality_gets_the_code_finding(sales_db_path):
-    provider = ScriptedLLM(interpret=[south_classification()], plan=[only_decompose()], draft=[draft_saying("Done.")])
-    record = run(SOUTH, sales_db_path, provider)
-    claims = [finding.claim for finding in record.response.findings]
-    assert any(claim.startswith("This looks seasonal") for claim in claims)
-    assert not record.response.needs_human_review
-
-
-def test_calling_a_seasonal_dip_not_seasonal_fails_verification(sales_db_path):
-    wrong = draft_saying("South fell, and the change is not seasonal.")
-    provider = ScriptedLLM(interpret=[south_classification()], plan=[only_decompose()], draft=[wrong])
-    record = run(SOUTH, sales_db_path, provider)
-    problems = [p for e in record.trace if e["node"] == "verify" for p in e["problems"]]
-    assert {"location": "summary", "kind": "seasonality claim", "text": "not seasonal"} in problems
-    assert record.response.needs_human_review
-
-
-def test_the_north_drop_is_not_forced_to_be_seasonal(sales_db_path):
-    north = json.dumps({"intent": "root_cause", "confidence": 0.95, "metric": "net_revenue", "region": "North"})
-    provider = ScriptedLLM(interpret=[north], plan=[decision(done=True)], draft=[draft_saying("Not seasonal.")])
-    record = run("Why did North net revenue drop in Q3 2026?", sales_db_path, provider)
-    problems = [p for e in record.trace if e["node"] == "verify" for p in e["problems"]]
-    assert not any(p["kind"] == "seasonality claim" for p in problems)
-    assert not any(f.claim.startswith("This looks seasonal") for f in record.response.findings)
-
-
-def test_the_rules_answer_when_the_model_is_unsure(sales_db_path):
+def test_the_rules_answer_when_the_model_is_unsure(olist_db_path):
     unsure = json.dumps({"intent": "unknown", "confidence": 0.3})
-    record = run("Can I see customer emails?", sales_db_path, ScriptedLLM(interpret=[unsure]))
+    record = run("Can I see customer emails?", olist_db_path, ScriptedLLM(interpret=[unsure], draft=[PLAIN_DRAFT]))
     interpret = record.trace[0]
     assert interpret["intent"] == "definition"
     assert "rules read this as definition" in interpret["note"]
@@ -77,7 +114,7 @@ def test_the_rules_answer_when_the_model_is_unsure(sales_db_path):
 
 
 def test_the_denial_detector():
-    assert denies_seasonality("The change is not seasonal and is not explained by discounts") == "not seasonal"
+    assert denies_seasonality("The change is not seasonal and is not explained by freight") == "not seasonal"
     assert denies_seasonality("no seasonality") == "no seasonality"
     assert denies_seasonality("This looks seasonal, not an anomaly") is None
     assert denies_seasonality("It is partly seasonal") is None

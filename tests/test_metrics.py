@@ -1,4 +1,5 @@
-"""Tests for the metric layer. Expected values come from raw SQL written differently from the tool."""
+"""Metric layer tests on the Olist-format fixture. Expected values come from raw SQL over the RAW tables (orders,
+customers, order_items, order_reviews), written independently of order_facts and of the tool's expressions."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from pydantic import ValidationError
 from tools.db import fetch_with_timeout
 from tools.errors import InvalidRequestError, QueryTimeoutError
 from tools.metrics import (
+    METRICS,
     ComparisonRequest,
     MetricFilters,
     MetricRequest,
@@ -16,274 +18,199 @@ from tools.metrics import (
     compute_metric,
 )
 
-Q2_2026 = Period.quarter(2026, 2)
-Q3_2026 = Period.quarter(2026, 3)
-TOLERANCE_INR = 0.01
+WINDOW = Period(start="2017-01-01", end="2018-08-31")
+Q4_2017 = Period.quarter(2017, 4)
+Q1_2018 = Period.quarter(2018, 1)
 
-# Order-level, not line-level like the tool, so a shared mistake is unlikely.
-RAW_ORDERS = """
-    SELECT o.*,
-           COALESCE((SELECT SUM(x.refund_amount) FROM returns x WHERE x.order_id = o.order_id), 0) AS refund
-    FROM orders o
-    WHERE o.status = 'completed'
-      AND NOT EXISTS (
-          SELECT 1 FROM orders d
-          WHERE d.order_ref = o.order_ref AND d.status = 'completed' AND d.order_id < o.order_id
-      )
-      AND o.order_date BETWEEN ? AND ?
+# Lateness straight from the raw orders: delivered status with a date, compared by calendar date.
+RAW_LATE = """
+    SELECT COUNT(*), SUM(date(o.order_delivered_customer_date) > date(o.order_estimated_delivery_date))
+    FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+      AND date(o.order_purchase_timestamp) BETWEEN ? AND ? {extra}
 """
 
 
-def raw_period(period: Period) -> tuple[str, str]:
-    return period.start.isoformat(), period.end.isoformat()
+def raw_late_rate(conn, period: Period, extra: str = "", params: tuple = ()) -> tuple[int, float]:
+    delivered, late = conn.execute(
+        RAW_LATE.format(extra=extra), (period.start.isoformat(), period.end.isoformat(), *params)
+    ).fetchone()
+    return delivered, 100.0 * late / delivered
 
 
-def raw_value(conn, select: str, period: Period, where: str = "1 = 1", params: tuple = ()) -> float | None:
-    sql = f"SELECT {select} FROM ({RAW_ORDERS}) WHERE {where}"
-    return conn.execute(sql, (*raw_period(period), *params)).fetchone()[0]
+def metric(conn, name: str, period: Period = WINDOW, **kwargs):
+    return compute_metric(conn, MetricRequest(metric=name, period=period, **kwargs))
 
 
-def metric(ro_conn, name: str, period: Period = Q2_2026, group_by=None, **filters):
-    request = MetricRequest(metric=name, period=period, filters=MetricFilters(**filters), group_by=group_by)
-    return compute_metric(ro_conn, request)
+def test_every_metric_runs_and_reports_its_unit(olist_ro):
+    for name, definition in METRICS.items():
+        result = metric(olist_ro, name)
+        assert result.unit == definition.unit
+        assert result.value is not None, name
+        assert result.evidence_id.startswith("compute_metric#")
 
 
-@pytest.mark.parametrize(
-    ("name", "select"),
-    [
-        ("gross_revenue", "SUM(revenue)"),
-        ("net_revenue", "SUM(revenue - discount_amount - refund)"),
-        ("order_count", "COUNT(*)"),
-        ("aov", "SUM(revenue - discount_amount - refund) * 1.0 / COUNT(*)"),
-    ],
-)
-def test_order_level_metrics_match_raw_sql(ro_conn, db_conn, name, select):
-    result = metric(ro_conn, name, region="North")
-    expected = raw_value(db_conn, select, Q2_2026, "region_id = 1")
-    assert result.value == pytest.approx(expected, abs=TOLERANCE_INR)
+def test_late_delivery_rate_matches_raw_sql(olist_ro, olist_conn):
+    delivered, rate = raw_late_rate(olist_conn, WINDOW)
+    result = metric(olist_ro, "late_delivery_rate")
+    assert result.delivered == delivered
+    assert result.value == pytest.approx(rate, abs=1e-3)
+    assert result.grain == "order"
 
 
-def test_net_revenue_matches_committed_truth(ro_conn, truth):
-    assert metric(ro_conn, "net_revenue", region="North").value == truth["north_q2_2026_net_revenue"]
-    assert metric(ro_conn, "net_revenue", Q3_2026, region="North").value == truth["north_q3_2026_net_revenue"]
+def test_on_time_and_late_add_up_to_100(olist_ro):
+    late = metric(olist_ro, "late_delivery_rate").value
+    on_time = metric(olist_ro, "on_time_rate").value
+    assert late + on_time == pytest.approx(100.0, abs=1e-3)
 
 
-def test_revenue_column_is_gross_not_net(ro_conn):
-    """The orders.revenue naming trap: gross and net must differ by discounts and refunds."""
-    gross = metric(ro_conn, "gross_revenue", region="North").value
-    net = metric(ro_conn, "net_revenue", region="North").value
-    assert gross > net
-
-
-def test_duplicates_and_cancelled_orders_are_excluded(ro_conn, db_conn):
-    every_row = db_conn.execute(
-        "SELECT COUNT(*) FROM orders WHERE order_date BETWEEN ? AND ?", raw_period(Q2_2026)
-    ).fetchone()[0]
-    assert metric(ro_conn, "order_count").value < every_row
-    expected = raw_value(db_conn, "COUNT(*)", Q2_2026)
-    assert metric(ro_conn, "order_count").value == expected
-
-
-def test_refunds_use_the_order_date_not_the_return_date(ro_conn, db_conn):
-    """A return dated in Q3 for a Q2 order must still lower Q2 net revenue."""
-    crossing = db_conn.execute(
-        """
-        SELECT COUNT(*) FROM returns x JOIN orders o ON o.order_id = x.order_id
-        WHERE o.order_date BETWEEN '2026-04-01' AND '2026-06-30' AND x.return_date > '2026-06-30'
-        """
-    ).fetchone()[0]
-    assert crossing > 0
-    expected = raw_value(db_conn, "SUM(revenue - discount_amount - refund)", Q2_2026)
-    assert metric(ro_conn, "net_revenue").value == pytest.approx(expected, abs=TOLERANCE_INR)
-
-
-def test_region_groups_sum_to_total_and_report_unassigned(ro_conn, db_conn):
-    result = metric(ro_conn, "net_revenue", group_by="region")
-    groups = {row.group: row.value for row in result.rows}
-    assert set(groups) == {"North", "South", "East", "West", "unassigned"}
-    assert sum(groups.values()) == pytest.approx(result.value, abs=TOLERANCE_INR)
-    expected = raw_value(db_conn, "SUM(revenue - discount_amount - refund)", Q2_2026, "region_id IS NULL")
-    assert groups["unassigned"] == pytest.approx(expected, abs=TOLERANCE_INR)
-    assert result.unassigned_value == groups["unassigned"]
-
-
-def test_unassigned_is_not_reported_for_a_named_region(ro_conn):
-    assert metric(ro_conn, "net_revenue", region="North").unassigned_value is None
-
-
-def test_unassigned_can_be_selected_as_a_filter(ro_conn, db_conn):
-    expected = raw_value(db_conn, "COUNT(*)", Q2_2026, "region_id IS NULL")
-    assert metric(ro_conn, "order_count", region="unassigned").value == expected
-
-
-@pytest.mark.parametrize("group_by", ["region", "category", "product", "channel", "segment", "customer"])
-def test_net_revenue_groups_reconcile_to_total_for_every_grouping(ro_conn, group_by):
-    result = metric(ro_conn, "net_revenue", group_by=group_by)
-    assert result.rows
-    assert sum(row.value for row in result.rows) == pytest.approx(result.value, abs=1.0)
-
-
-def test_product_group_matches_raw_line_level_sql(ro_conn, db_conn):
-    result = metric(ro_conn, "net_revenue", group_by="product", region="North")
-    groups = {row.group: row.value for row in result.rows}
-    clean_ids = f"SELECT order_id FROM ({RAW_ORDERS}) WHERE region_id = 1"
-    sold = db_conn.execute(
-        f"""
-        SELECT SUM(line_gross - line_discount) FROM order_items
-        WHERE product_id = 'P-26' AND order_id IN ({clean_ids})
-        """,
-        raw_period(Q2_2026),
-    ).fetchone()[0]
-    refunded = db_conn.execute(
-        f"SELECT COALESCE(SUM(refund_amount), 0) FROM returns WHERE product_id = 'P-26' AND order_id IN ({clean_ids})",
-        raw_period(Q2_2026),
-    ).fetchone()[0]
-    assert groups["P-26"] == pytest.approx(sold - refunded, abs=TOLERANCE_INR)
-
-
-def test_channel_and_segment_filters_match_raw_sql(ro_conn, db_conn):
-    online = raw_value(db_conn, "SUM(revenue)", Q2_2026, "channel_id = 1")
-    assert metric(ro_conn, "gross_revenue", channel="online").value == pytest.approx(online, abs=TOLERANCE_INR)
-    b2b = raw_value(
-        db_conn,
-        "SUM(revenue)",
-        Q2_2026,
-        "customer_id IN (SELECT customer_id FROM customers WHERE segment = 'b2b')",
+def test_state_filter_and_grouping_match_raw_sql(olist_ro, olist_conn):
+    _, rj_rate = raw_late_rate(olist_conn, WINDOW, "AND c.customer_state = ?", ("RJ",))
+    assert metric(olist_ro, "late_delivery_rate", filters=MetricFilters(customer_state="RJ")).value == pytest.approx(
+        rj_rate, abs=1e-3
     )
-    assert metric(ro_conn, "gross_revenue", segment="b2b").value == pytest.approx(b2b, abs=TOLERANCE_INR)
+    grouped = metric(olist_ro, "late_delivery_rate", group_by="customer_state")
+    by_state = {row.group: row.value for row in grouped.rows}
+    assert by_state["RJ"] == pytest.approx(rj_rate, abs=1e-3)
+    assert [row.value for row in grouped.rows] == sorted((row.value for row in grouped.rows), reverse=True)
 
 
-def test_category_filter_matches_raw_sql(ro_conn, db_conn):
-    clean_ids = f"SELECT order_id FROM ({RAW_ORDERS})"
-    expected = db_conn.execute(
-        f"""
-        SELECT SUM(i.line_gross) FROM order_items i JOIN products p ON p.product_id = i.product_id
-        WHERE p.category = 'Electronics' AND i.order_id IN ({clean_ids})
+def test_avg_review_score_uses_the_latest_review_and_skips_unreviewed_orders(olist_ro, olist_conn):
+    expected = olist_conn.execute(
+        """
+        SELECT AVG(score) FROM (
+            SELECT r.review_score AS score, ROW_NUMBER() OVER (PARTITION BY r.order_id
+                   ORDER BY r.review_creation_date DESC, r.review_answer_timestamp DESC, r.review_id DESC) AS rn
+            FROM order_reviews r JOIN orders o ON o.order_id = r.order_id
+            WHERE date(o.order_purchase_timestamp) BETWEEN ? AND ?
+        ) WHERE rn = 1
         """,
-        raw_period(Q2_2026),
+        (WINDOW.start.isoformat(), WINDOW.end.isoformat()),
     ).fetchone()[0]
-    assert metric(ro_conn, "gross_revenue", category="Electronics").value == pytest.approx(expected, abs=TOLERANCE_INR)
+    assert metric(olist_ro, "avg_review_score").value == pytest.approx(expected, abs=1e-4)
 
 
-def test_return_rate_matches_raw_sql_and_shows_the_defect(ro_conn, db_conn):
-    window = Period(start="2026-08-01", end="2026-09-30")
-    clean_ids = f"SELECT order_id FROM ({RAW_ORDERS}) WHERE region_id = 1"
-    lines = db_conn.execute(
-        f"SELECT COUNT(*) FROM order_items WHERE product_id = 'P-16' AND order_id IN ({clean_ids})",
-        raw_period(window),
-    ).fetchone()[0]
-    returned = db_conn.execute(
-        f"SELECT COUNT(*) FROM returns WHERE product_id = 'P-16' AND order_id IN ({clean_ids})",
-        raw_period(window),
-    ).fetchone()[0]
-    result = metric(ro_conn, "return_rate", window, region="North", product_id="P-16")
-    assert result.value == pytest.approx(returned / lines, abs=1e-6)
-    assert result.value > 0.20
-    assert metric(ro_conn, "return_rate", Q2_2026, region="North", product_id="P-16").value < 0.10
+def test_cancellation_rate_counts_canceled_and_unavailable(olist_ro, olist_conn):
+    total, cancelled = olist_conn.execute(
+        "SELECT COUNT(*), SUM(order_status IN ('canceled', 'unavailable')) FROM orders"
+        " WHERE date(order_purchase_timestamp) BETWEEN ? AND ?",
+        (WINDOW.start.isoformat(), WINDOW.end.isoformat()),
+    ).fetchone()
+    assert metric(olist_ro, "cancellation_rate").value == pytest.approx(100.0 * cancelled / total, abs=1e-3)
+    assert metric(olist_ro, "order_count").value == total
 
 
-def test_empty_period_reports_no_data_not_zero(ro_conn):
-    result = metric(ro_conn, "net_revenue", Period(start="2030-01-01", end="2030-03-31"), group_by="region")
-    assert result.no_data is True
-    assert result.value is None
-    assert result.rows == []
+def test_gmv_and_freight_share_use_delivered_orders(olist_ro, olist_conn):
+    price, freight = olist_conn.execute(
+        """
+        SELECT SUM(i.price), SUM(i.freight_value) FROM order_items i JOIN orders o ON o.order_id = i.order_id
+        WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+          AND date(o.order_purchase_timestamp) BETWEEN ? AND ?
+        """,
+        (WINDOW.start.isoformat(), WINDOW.end.isoformat()),
+    ).fetchone()
+    assert metric(olist_ro, "gmv").value == pytest.approx(price, abs=0.01)
+    assert metric(olist_ro, "freight_share").value == pytest.approx(100.0 * freight / (price + freight), abs=1e-3)
 
 
-def test_result_carries_evidence_and_exact_query(ro_conn):
-    first = metric(ro_conn, "net_revenue", region="North")
-    second = metric(ro_conn, "net_revenue", region="North")
-    other = metric(ro_conn, "net_revenue", region="South")
-    assert first.evidence_id.startswith("compute_metric#")
-    assert first.evidence_id == second.evidence_id
-    assert first.evidence_id != other.evidence_id
-    assert "clean_orders" in first.sql
-    assert first.params == ["2026-04-01", "2026-06-30", "North"]
+def test_seller_questions_use_the_order_seller_grain(olist_ro, olist_conn):
+    seller = olist_conn.execute("SELECT seller_id FROM sellers ORDER BY seller_id LIMIT 1").fetchone()[0]
+    delivered, late = olist_conn.execute(
+        """
+        SELECT COUNT(DISTINCT o.order_id),
+               COUNT(DISTINCT CASE WHEN date(o.order_delivered_customer_date) > date(o.order_estimated_delivery_date)
+                     THEN o.order_id END)
+        FROM orders o JOIN order_items i ON i.order_id = o.order_id
+        WHERE i.seller_id = ? AND o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+          AND date(o.order_purchase_timestamp) BETWEEN ? AND ?
+        """,
+        (seller, WINDOW.start.isoformat(), WINDOW.end.isoformat()),
+    ).fetchone()
+    result = metric(olist_ro, "late_delivery_rate", filters=MetricFilters(seller_id=seller))
+    assert result.grain == "order_seller"
+    assert "counts for both" in result.grain_note
+    assert result.value == pytest.approx(100.0 * late / delivered, abs=1e-3)
 
 
-def test_filter_values_are_bound_as_parameters_not_joined_into_sql(ro_conn):
-    hostile = "x' OR '1'='1"
-    result = metric(ro_conn, "net_revenue", category=hostile)
-    assert result.no_data is True
-    assert hostile not in result.sql
+def test_min_delivered_and_top_n(olist_ro):
+    everything = metric(olist_ro, "late_delivery_rate", group_by="seller", top_n=100)
+    busy = metric(olist_ro, "late_delivery_rate", group_by="seller", min_delivered=250, top_n=3)
+    assert len(busy.rows) <= 3
+    assert all(row.delivered >= 250 for row in busy.rows)
+    assert busy.rows_total + busy.groups_below_minimum == everything.rows_total
+    assert busy.min_delivered == 250
+
+
+def test_time_groups_are_in_date_order(olist_ro):
+    rows = metric(olist_ro, "late_delivery_rate", group_by="quarter").rows
+    assert [row.group for row in rows] == sorted(row.group for row in rows)
+    assert rows[0].group == "2017-Q1" and rows[-1].group == "2018-Q3"
+
+
+def test_late_hand_over_rate_needs_seller_grain(olist_ro, olist_conn):
+    result = metric(olist_ro, "late_hand_over_rate")
+    assert result.grain == "order_seller"
+    assert 0 < result.value < 100
+
+
+def test_compare_periods_change_is_b_minus_a_in_points(olist_ro, olist_conn):
+    _, rate_a = raw_late_rate(olist_conn, Q4_2017)
+    _, rate_b = raw_late_rate(olist_conn, Q1_2018)
+    result = compare_periods(
+        olist_ro, ComparisonRequest(metric="late_delivery_rate", period_a=Q4_2017, period_b=Q1_2018)
+    )
+    assert result.change_unit == "percentage points"
+    assert result.total.change == pytest.approx(rate_b - rate_a, abs=1e-3)
+    assert result.total.pct_change == pytest.approx((rate_b - rate_a) / rate_a * 100, abs=1e-2)
+
+
+def test_compare_periods_by_state(olist_ro):
+    result = compare_periods(
+        olist_ro,
+        ComparisonRequest(metric="late_delivery_rate", period_a=Q4_2017, period_b=Q1_2018, group_by="customer_state"),
+    )
+    changes = [abs(row.change) for row in result.rows if row.change is not None]
+    assert changes == sorted(changes, reverse=True)
+    assert {row.group for row in result.rows} <= {"SP", "RJ", "MG", "RS", "PR", "BA"}
+
+
+def test_no_data_is_reported_not_zero(olist_ro):
+    result = metric(olist_ro, "late_delivery_rate", period=Period(start="2015-01-01", end="2015-03-31"))
+    assert result.no_data and result.value is None and result.delivered == 0
+
+
+def test_same_periods_are_refused(olist_ro):
+    with pytest.raises(InvalidRequestError):
+        compare_periods(olist_ro, ComparisonRequest(metric="order_count", period_a=Q1_2018, period_b=Q1_2018))
 
 
 @pytest.mark.parametrize(
     "bad",
     [
-        {"metric": "customer_lifetime_value", "period": Q2_2026},
-        {"metric": "net_revenue", "period": Q2_2026, "group_by": "email"},
-        {"metric": "net_revenue", "period": Q2_2026, "filters": {"region": "Atlantis"}},
-        {"metric": "net_revenue", "period": Q2_2026, "filters": {"product_id": "P-01' OR 1=1"}},
-        {"metric": "net_revenue", "period": Q2_2026, "surprise": 1},
+        {"metric": "net_revenue"},
+        {"filters": {"customer_state": "XX"}},
+        {"filters": {"seller_id": "not-a-seller"}},
+        {"filters": {"region": "North"}},
+        {"group_by": "product"},
+        {"top_n": 0},
+        {"period": {"start": "2018-03-01", "end": "2018-01-01"}},
     ],
 )
-def test_unknown_inputs_are_rejected(bad):
+def test_invalid_requests_are_rejected(bad):
+    base = {"metric": "late_delivery_rate", "period": {"start": "2018-01-01", "end": "2018-03-31"}}
     with pytest.raises(ValidationError):
-        MetricRequest(**bad)
+        MetricRequest.model_validate({**base, **bad})
 
 
-def test_period_rejects_reversed_dates():
-    with pytest.raises(ValidationError):
-        Period(start="2026-06-30", end="2026-04-01")
+def test_filter_values_are_bound_not_interpolated(olist_ro):
+    result = metric(olist_ro, "order_count", filters=MetricFilters(customer_state="RJ"))
+    assert "RJ" not in result.sql and "RJ" in result.params
 
 
-def test_quarter_dates():
-    assert Period.quarter(2026, 3) == Period(start="2026-07-01", end="2026-09-30")
-    assert Period.quarter(2026, 4) == Period(start="2026-10-01", end="2026-12-31")
-
-
-def test_compare_periods_total_and_groups(ro_conn, truth):
-    result = compare_periods(
-        ro_conn,
-        ComparisonRequest(
-            metric="net_revenue",
-            period_a=Q2_2026,
-            period_b=Q3_2026,
-            filters=MetricFilters(region="North"),
-            group_by="channel",
-        ),
-    )
-    assert result.total.value_a == truth["north_q2_2026_net_revenue"]
-    assert result.total.value_b == truth["north_q3_2026_net_revenue"]
-    assert result.total.pct_change == pytest.approx(truth["north_drop_pct"], abs=0.001)
-    assert result.evidence_id.startswith("compare_periods#")
-    assert {row.group for row in result.rows} == {"online", "store", "marketplace", "direct"}
-    assert sum(row.change for row in result.rows) == pytest.approx(result.total.change, abs=0.05)
-
-
-def test_compare_periods_treats_a_missing_group_as_zero(ro_conn):
-    """CU-B001 has no Q3 orders, so its change is its whole Q2 revenue."""
-    result = compare_periods(
-        ro_conn,
-        ComparisonRequest(
-            metric="net_revenue",
-            period_a=Q2_2026,
-            period_b=Q3_2026,
-            filters=MetricFilters(region="North"),
-            group_by="customer",
-        ),
-    )
-    churned = next(row for row in result.rows if row.group == "CU-B001")
-    assert churned.value_b == 0.0
-    assert churned.change == -churned.value_a
-    assert churned.pct_change == -100.0
-
-
-def test_compare_periods_rejects_identical_periods(ro_conn):
-    with pytest.raises(InvalidRequestError):
-        compare_periods(ro_conn, ComparisonRequest(metric="aov", period_a=Q2_2026, period_b=Q2_2026))
-
-
-def test_timeout_stops_a_slow_query(ro_conn):
+def test_slow_query_times_out(olist_ro):
     with pytest.raises(QueryTimeoutError):
-        fetch_with_timeout(ro_conn, "SELECT COUNT(*) FROM order_items a, order_items b", timeout_seconds=0.05)
-    # The handler is cleared, so the connection still works.
-    assert fetch_with_timeout(ro_conn, "SELECT 1")[1][0][0] == 1
-
-
-def test_metric_queries_finish_well_inside_the_tool_timeout(ro_conn):
-    import time
-
-    started = time.perf_counter()
-    metric(ro_conn, "net_revenue", group_by="customer")
-    assert time.perf_counter() - started < 5.0
+        fetch_with_timeout(
+            olist_ro,
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT COUNT(*) FROM n",
+            timeout_seconds=0.05,
+        )

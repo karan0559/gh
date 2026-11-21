@@ -46,16 +46,16 @@ def facts_block(intent: str, entities: Entities) -> str:
     facts: dict[str, Any] = {
         "intent": intent,
         "metric": entities.metric,
-        "regions": entities.regions,
+        "states": entities.states,
         "filters": entities.filters().model_dump(exclude_none=True),
         "group_by": entities.group_by,
         "target_period": _period_fact(entities.target),
         "baseline_period": _period_fact(entities.baseline),
         "same_period_last_year": _period_fact(entities.last_year_target),
         "baseline_last_year": _period_fact(entities.last_year_baseline),
-        "products": entities.product_ids,
-        "customers": entities.customer_ids,
-        "campaigns": entities.campaign_ids,
+        "sellers": entities.seller_ids,
+        "min_delivered": entities.min_delivered,
+        "asks_about_delivery_stage": entities.stage or None,
     }
     return json.dumps({key: value for key, value in facts.items() if value not in (None, [], {})}, ensure_ascii=False)
 
@@ -97,7 +97,7 @@ def reflect_user(
         f"Results so far:\n{results_block(calls)}\n"
         f"Budget: {turns_left} more turns and {calls_left} more tool calls.\n"
         "Reflect: is the question answered, did a step fail, is more evidence needed? In assessment, say what the "
-        "results show and what is still unchecked, naming specific products, customers or campaigns from the results. "
+        "results show and what is still unchecked, naming specific states or sellers from the results. "
         f"If more is needed, set done to false and give up to {steps_per_turn} steps that use those results. "
         "Fix a failed step only if the error can be fixed. Otherwise set done to true with no steps."
     )

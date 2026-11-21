@@ -56,16 +56,6 @@ FROM (
 WHERE rn = 1
 """
 
-ORDER_SELLER_FACTS = """
-CREATE TABLE order_seller_facts AS
-SELECT i.order_id, i.seller_id, s.seller_state, s.seller_zip_code_prefix AS seller_zip_prefix,
-       COUNT(*) AS item_count, SUM(i.price) AS items_price, SUM(i.freight_value) AS freight_value,
-       MAX(i.shipping_limit_date) AS shipping_limit_date
-FROM order_items i
-JOIN sellers s ON s.seller_id = i.seller_id
-GROUP BY i.order_id, i.seller_id
-"""
-
 ORDER_FACTS = f"""
 CREATE TABLE order_facts AS
 WITH items AS (
@@ -136,36 +126,95 @@ UPDATE order_facts SET distance_km = (
 WHERE single_seller_id IS NOT NULL
 """
 
-SELLER_DISTANCE = """
-ALTER TABLE order_seller_facts ADD COLUMN distance_km REAL;
-UPDATE order_seller_facts SET distance_km = (
-    SELECT haversine_km(cz.lat, cz.lng, sz.lat, sz.lng)
-    FROM order_facts f
-    JOIN zip_centroids cz ON cz.zip_prefix = f.customer_zip_prefix
-    JOIN zip_centroids sz ON sz.zip_prefix = order_seller_facts.seller_zip_prefix
-    WHERE f.order_id = order_seller_facts.order_id
-);
+# One row per order and seller, carrying the order's outcome, so seller questions need no join (D14: an order with
+# two sellers counts for both). Built after order_facts, which it copies the outcome columns from.
+ORDER_SELLER_FACTS = """
+CREATE TABLE order_seller_facts AS
+WITH per_seller AS (
+    SELECT order_id, seller_id, COUNT(*) AS item_count, SUM(price) AS items_price,
+           SUM(freight_value) AS freight_value, MAX(shipping_limit_date) AS shipping_limit_date
+    FROM order_items GROUP BY order_id, seller_id
+)
+SELECT p.order_id, p.seller_id, s.seller_state, s.seller_zip_code_prefix AS seller_zip_prefix,
+       p.item_count, p.items_price, p.freight_value, p.shipping_limit_date,
+       f.customer_state, f.order_status, f.purchase_date, f.purchase_month, f.carrier_ts, f.delivered_ts,
+       f.estimated_date, f.is_delivered, f.is_cancelled, f.is_late, f.days_late, f.delivery_days, f.review_score,
+       f.seller_count, f.flag_outside_window, f.flag_timestamp_order,
+       haversine_km(cz.lat, cz.lng, sz.lat, sz.lng) AS distance_km
+FROM per_seller p
+JOIN sellers s ON s.seller_id = p.seller_id
+JOIN order_facts f ON f.order_id = p.order_id
+LEFT JOIN zip_centroids cz ON cz.zip_prefix = f.customer_zip_prefix
+LEFT JOIN zip_centroids sz ON sz.zip_prefix = s.seller_zip_code_prefix
 """
 
+# Only ID lookups are indexed. At about 100k rows a plain scan answers the tools' aggregates in 50 to 300 ms, while
+# a date index made a whole-window query take 1.7 s (measured 21 Nov, D16): SQLite used it for ranges matching
+# nearly every row.
 INDEXES = (
     "CREATE UNIQUE INDEX ix_zip_centroids ON zip_centroids(zip_prefix)",
     "CREATE UNIQUE INDEX ix_order_review_latest ON order_review_latest(order_id)",
     "CREATE UNIQUE INDEX ix_order_facts ON order_facts(order_id)",
-    "CREATE INDEX ix_order_facts_month ON order_facts(purchase_month)",
-    "CREATE INDEX ix_order_facts_state ON order_facts(customer_state)",
-    "CREATE INDEX ix_order_seller_facts_seller ON order_seller_facts(seller_id)",
     "CREATE INDEX ix_order_seller_facts_order ON order_seller_facts(order_id)",
 )
 
+# What a query may read. get_schema and the SQL guard enforce this table; anything not listed is unreadable.
+# is_pii = 1 blocks a column. Review text is listed but blocked separately as free text (tools/schema.py).
+READABLE_TABLES = (
+    "order_facts",
+    "order_seller_facts",
+    "order_review_latest",
+    "orders",
+    "order_items",
+    "order_payments",
+    "order_reviews",
+    "customers",
+    "sellers",
+    "products",
+    "category_translation",
+)
+PII_COLUMNS = frozenset(
+    {
+        ("order_facts", "customer_unique_id"),
+        ("order_facts", "customer_zip_prefix"),
+        ("customers", "customer_unique_id"),
+        ("customers", "customer_zip_code_prefix"),
+        ("customers", "customer_city"),
+    }
+)
 
-def derive_tables(connection: sqlite3.Connection) -> None:
-    """Build zip_centroids, order_review_latest, order_seller_facts and order_facts from the raw tables."""
+GEOLOCATION_PROFILE = f"""
+CREATE TABLE geolocation_profile AS
+SELECT COUNT(*) AS rows_total,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT * FROM geolocation)) AS distinct_rows,
+       COUNT(DISTINCT geolocation_zip_code_prefix) AS zip_prefixes,
+       SUM(geolocation_lat NOT BETWEEN {BRAZIL_LAT[0]} AND {BRAZIL_LAT[1]}
+           OR geolocation_lng NOT BETWEEN {BRAZIL_LNG[0]} AND {BRAZIL_LNG[1]}) AS rows_outside_brazil
+FROM geolocation
+"""
+
+
+def write_column_metadata(connection: sqlite3.Connection) -> None:
+    connection.execute("CREATE TABLE column_metadata (table_name TEXT, column_name TEXT, is_pii INTEGER)")
+    for table in READABLE_TABLES:
+        for row in connection.execute(f"PRAGMA table_info({table})").fetchall():
+            column = row[1]
+            connection.execute(
+                "INSERT INTO column_metadata VALUES (?, ?, ?)", (table, column, int((table, column) in PII_COLUMNS))
+            )
+
+
+def derive_tables(connection: sqlite3.Connection, keep_geolocation: bool = False) -> None:
+    """Build the derived tables from the raw ones. The raw geolocation table is profiled, then dropped (D15)."""
     connection.create_function("haversine_km", 4, haversine_km, deterministic=True)
     connection.execute(ZIP_CENTROIDS)
+    connection.execute(GEOLOCATION_PROFILE)
     connection.execute(LATEST_REVIEWS)
-    connection.execute(ORDER_SELLER_FACTS)
     connection.execute(ORDER_FACTS)
+    connection.execute(ORDER_DISTANCE)
+    connection.execute(ORDER_SELLER_FACTS)
     for statement in INDEXES:
         connection.execute(statement)
-    connection.execute(ORDER_DISTANCE)
-    connection.executescript(SELLER_DISTANCE)
+    write_column_metadata(connection)
+    if not keep_geolocation:
+        connection.execute("DROP TABLE geolocation")

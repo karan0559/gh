@@ -18,10 +18,10 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from tools.calc import CalcRequest, calc
-from tools.checks import CheckRequest, check_evidence
 from tools.db import open_readonly_database
-from tools.decompose import DecomposeRequest, decompose_change
+from tools.delivery import DeliveryStageRequest, check_delivery_stage
 from tools.errors import ToolError
+from tools.explain import ExplainRequest, explain_rate_change
 from tools.glossary import GlossaryRequest, lookup_glossary
 from tools.metrics import ComparisonRequest, MetricRequest, compare_periods, compute_metric
 from tools.schema import SchemaRequest, get_schema, load_column_policy
@@ -70,44 +70,49 @@ REGISTRY: dict[str, ToolSpec] = {
             MetricRequest,
             compute_metric,
             True,
-            "compute_metric(metric, period, filters?, group_by?): one governed metric. "
-            'Example args: {"metric":"net_revenue","period":{"start":"2026-07-01","end":"2026-09-30"},'
-            '"filters":{"region":"North"},"group_by":"product"}',
+            "compute_metric(metric, period, filters?, group_by?, min_delivered?, top_n?): one governed metric. "
+            "Metrics: late_delivery_rate, on_time_rate, avg_days_late, avg_delivery_days, avg_review_score, "
+            "low_review_rate, cancellation_rate, order_count, delivered_orders, gmv, freight_share, "
+            "late_hand_over_rate. Filters: "
+            "customer_state, seller_id, seller_state. group_by: customer_state, seller, seller_state, month, quarter, "
+            "lateness. Compare sellers with min_delivered 30. Example args: "
+            '{"metric":"late_delivery_rate","period":{"start":"2018-01-01","end":"2018-03-31"},'
+            '"group_by":"customer_state"}',
         ),
         ToolSpec(
             "compare_periods",
             ComparisonRequest,
             compare_periods,
             True,
-            "compare_periods(metric, period_a, period_b, filters?, group_by?): change is period_b minus period_a, "
-            "overall and by group.",
+            "compare_periods(metric, period_a, period_b, filters?, group_by?, min_delivered?): change is period_b "
+            "minus period_a, overall and by group, in points for a percentage.",
         ),
         ToolSpec(
-            "decompose_change",
-            DecomposeRequest,
-            decompose_change,
+            "explain_rate_change",
+            ExplainRequest,
+            explain_rate_change,
             True,
-            "decompose_change(period_a, period_b, filters?, dimensions?, top_n?): net-revenue change split into gross, "
-            'discount and refund effects, by "product", "channel", "customer" and others. Shows where, not why.',
+            "explain_rate_change(metric, period_a, period_b, dimension, filters?, top_n?): splits the change in a rate "
+            "into mix and rate effects by customer_state, seller or seller_state. They sum to the total change. "
+            "Shows where, not why.",
         ),
         ToolSpec(
-            "check_evidence",
-            CheckRequest,
-            check_evidence,
+            "check_delivery_stage",
+            DeliveryStageRequest,
+            check_delivery_stage,
             True,
-            "check_evidence(check, period_a, period_b, region?, product_ids?, customer_ids?): the playbook's cause "
-            'checks. check is "stock" (zero-stock weeks, stockout only if sales stopped), "returns" (return reasons '
-            'in each period), "last_orders" (needs customer_ids; did they stop ordering) or "campaigns" (campaigns '
-            "that ended between the periods). Pass the IDs that fell in decompose_change. Use this before run_sql.",
+            "check_delivery_stage(period, filters?, group_by?, states?, min_delivered?): where late orders lose time: "
+            "late hand-over share, carrier leg days, promised days and distance, for single-seller delivered orders. "
+            "group_by: customer_state, seller or seller_state. states: a list of codes such as RJ and MG.",
         ),
         ToolSpec(
             "run_sql",
             RunSqlRequest,
             run_sql,
             True,
-            "run_sql(query): one read-only SELECT on allowed columns, for evidence the metric tools cannot give, such "
-            "as stock levels, campaign dates, last order dates and return reasons. Name columns explicitly. No "
-            "comments, UNION or SELECT *. Never use it for revenue totals: orders.revenue is GROSS.",
+            "run_sql(query): one read-only SELECT on allowed columns, for evidence the metric tools cannot give. Name "
+            "columns explicitly. No comments, UNION or SELECT *. Prefer order_facts and order_seller_facts, and never "
+            "recompute a governed metric here.",
         ),
         ToolSpec(
             "lookup_glossary",
@@ -121,7 +126,7 @@ REGISTRY: dict[str, ToolSpec] = {
             CalcRequest,
             calc,
             False,
-            "calc(expression): arithmetic on numbers from tool results. Use it for any derived number, like a share.",
+            "calc(expression): arithmetic on numbers from tool results. Use it for any derived number, like a gap.",
         ),
         ToolSpec(
             "get_schema",
@@ -256,26 +261,37 @@ def _active_filters(filters: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in filters.items() if value is not None}
 
 
+def _grain(result: dict[str, Any]) -> dict[str, Any]:
+    return {"grain_note": result["grain_note"]} if result.get("grain") == "order_seller" else {}
+
+
 def _digest_metric(result: dict[str, Any]) -> dict[str, Any]:
-    rows = sorted(result["rows"], key=lambda row: -abs(row["value"] or 0))
-    return {
+    digest = {
         "metric": result["metric"],
+        "unit": result["unit"],
         "period": _period_text(result["period"]),
         "filters": _active_filters(result["filters"]),
         "value": result["value"],
-        "unassigned_value": result["unassigned_value"],
+        "delivered": result["delivered"],
         "group_by": result["group_by"],
-        "rows": [[row["group"], row["value"]] for row in rows[:MAX_DIGEST_ROWS]],
-        "rows_total": len(rows),
+        "columns": ["group", "value", "delivered"],
+        "rows": [[row["group"], row["value"], row["delivered"]] for row in result["rows"][:MAX_DIGEST_ROWS]],
+        "rows_total": result["rows_total"],
         "no_data": result["no_data"],
+        **_grain(result),
     }
+    if result["min_delivered"]:
+        digest["min_delivered"] = result["min_delivered"]
+        digest["groups_below_minimum"] = result["groups_below_minimum"]
+    return digest
 
 
 def _digest_comparison(result: dict[str, Any]) -> dict[str, Any]:
-    rows = sorted(result["rows"], key=lambda row: -abs(row["change"] or 0))
     total = result["total"]
     return {
         "metric": result["metric"],
+        "unit": result["unit"],
+        "change_unit": result["change_unit"],
         "a": _period_text(result["period_a"]),
         "b": _period_text(result["period_b"]),
         "filters": _active_filters(result["filters"]),
@@ -283,33 +299,62 @@ def _digest_comparison(result: dict[str, Any]) -> dict[str, Any]:
         "columns": ["group", "value_a", "value_b", "change", "pct_change"],
         "rows": [
             [row["group"], row["value_a"], row["value_b"], row["change"], row["pct_change"]]
-            for row in rows[:MAX_DIGEST_ROWS]
+            for row in result["rows"][:MAX_DIGEST_ROWS]
         ],
-        "rows_total": len(rows),
+        "rows_total": result["rows_total"],
         "no_data": result["no_data"],
+        **_grain(result),
     }
 
 
-def _digest_decomposition(result: dict[str, Any]) -> dict[str, Any]:
-    dimensions = {}
-    for item in result["decompositions"]:
-        dimensions[item["dimension"]] = [
-            [row["group"], row["change"], row["gross_effect"], row["discount_effect"], row["refund_effect"]]
-            for row in item["contributions"][:MAX_DIGEST_CONTRIBUTIONS]
-        ]
-    total = result["total"]
+_EXPLAIN_COLUMNS = ("group", "share_a", "share_b", "rate_a", "rate_b", "mix_effect", "rate_effect", "contribution")
+
+
+def _digest_explain(result: dict[str, Any]) -> dict[str, Any]:
     return {
+        "metric": result["metric"],
+        "change_unit": result["change_unit"],
         "a": _period_text(result["period_a"]),
         "b": _period_text(result["period_b"]),
+        "dimension": result["dimension"],
         "filters": _active_filters(result["filters"]),
-        "total": {
-            key: total[key]
-            for key in ("value_a", "value_b", "change", "gross_effect", "discount_effect", "refund_effect")
-        },
-        "columns": ["group", "change", "gross_effect", "discount_effect", "refund_effect"],
-        "signs": "All effects are on net revenue. Positive discount_effect means discounts fell. Negative "
-        "refund_effect means refunds rose.",
-        "by_dimension": dimensions,
+        "total": result["total"],
+        "columns": list(_EXPLAIN_COLUMNS),
+        "rows": [
+            [row[key] for key in _EXPLAIN_COLUMNS] for row in result["contributions"][: MAX_DIGEST_CONTRIBUTIONS + 1]
+        ],
+        "groups_total": result["groups_total"],
+        "groups_rising": result["groups_rising"],
+        "groups_falling": result["groups_falling"],
+        "largest_group_share_of_change": result["largest_group_share_of_change"],
+        "explanation": result["explanation"],
+        "no_data": result["no_data"],
+        **_grain(result),
+    }
+
+
+_STAGE_COLUMNS = (
+    "delivered",
+    "late_pct",
+    "late_hand_over_pct",
+    "late_orders_with_late_hand_over_pct",
+    "avg_hand_over_days",
+    "avg_carrier_leg_days",
+    "avg_promised_days",
+    "avg_distance_km",
+)
+
+
+def _digest_stage(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "period": _period_text(result["period"]),
+        "filters": _active_filters(result["filters"]),
+        "states": result["states"],
+        "population": result["population"],
+        "columns": ["group", *_STAGE_COLUMNS],
+        "total": [result["total"][key] for key in _STAGE_COLUMNS],
+        "rows": [[row["group"], *(row[key] for key in _STAGE_COLUMNS)] for row in result["rows"][:MAX_DIGEST_ROWS]],
+        "rows_total": result["rows_total"],
         "no_data": result["no_data"],
     }
 
@@ -328,10 +373,6 @@ def _digest_sql(result: dict[str, Any]) -> dict[str, Any]:
             "rows not shown. Re-run the query with COUNT, SUM, MIN or MAX and GROUP BY."
         )
     return digest
-
-
-def _digest_check(result: dict[str, Any]) -> dict[str, Any]:
-    return {"check": result["check"], "meaning": result["meaning"], **_digest_sql(result)}
 
 
 def _digest_glossary(result: dict[str, Any]) -> dict[str, Any]:
@@ -362,9 +403,9 @@ def _digest_calc(result: dict[str, Any]) -> dict[str, Any]:
 _DIGESTERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "compute_metric": _digest_metric,
     "compare_periods": _digest_comparison,
-    "decompose_change": _digest_decomposition,
+    "explain_rate_change": _digest_explain,
+    "check_delivery_stage": _digest_stage,
     "run_sql": _digest_sql,
-    "check_evidence": _digest_check,
     "lookup_glossary": _digest_glossary,
     "get_schema": _digest_schema,
     "calc": _digest_calc,

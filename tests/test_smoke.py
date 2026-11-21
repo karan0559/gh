@@ -11,8 +11,8 @@ from tests.test_api import settings_for
 KEYS = {"analyst": "a-private-key", "approver": "b-private-key"}
 
 
-def test_the_smoke_test_passes_against_a_healthy_app(tmp_path, sales_db_path):
-    settings = settings_for(tmp_path, sales_db_path).model_copy(
+def test_the_smoke_test_passes_against_a_healthy_app(tmp_path, olist_db_path):
+    settings = settings_for(tmp_path, olist_db_path).model_copy(
         update={"keys": KEYS, "demo_keys": False, "rate_limit_per_minute": 100_000}  # the test polls without sleeping
     )
     app = create_app(settings, provider=None, load_env=False)

@@ -1,13 +1,12 @@
 ---
-title: Analysis playbook for revenue changes
+title: Analysis playbook for delivery problems
 type: playbook
-aliases: revenue drop, revenue fall, why did revenue change, root cause, seasonality, seasonal dip, anomaly, how to investigate
+aliases: why did late deliveries rise, root cause, investigate, delivery problem, lateness increase, why late, spike, anomaly, seasonality, how to investigate, where is lateness concentrated
 ---
-Follow these steps before attributing a revenue change to any cause.
+Follow these steps before naming a cause for a change in lateness or reviews.
 
-1. Check seasonality. Compare with the same quarter last year, and compare last year's change between the same two quarters. A dip that repeats every year is seasonal, not an anomaly.
-2. Compare with peer regions. A change every region shares is unlikely to have a local cause.
-3. Split the change into gross revenue, discounts and refunds.
-4. Break the change down by product, channel and customer, then look for evidence of a cause for each large movement: stock levels, campaign dates, a customer's ordering history, and return reasons. Check every large fall, not only the first few. Look for campaigns that ran in the earlier period and ended before the later one, compare return reasons between the two periods, and check each falling customer's last order date. Count and group in the query rather than listing raw rows.
-5. Do not treat the largest movement as the cause. A large change can be ordinary variation. Name a cause only if separate evidence supports it. Zero stock counts as a stockout only if sales also stopped in those weeks, because stock records can read zero while sales continue.
-6. Say how much of the change remains unexplained. If the data does not support a conclusion, say so.
+1. Size the change and check the season: compare with the period before, and with the same period a year earlier.
+2. Find where it happened: split the change by customer state and by seller. A mix effect means the share of orders moved between groups; a rate effect means the rate moved within groups.
+3. Find the stage: compare the seller hand-over and the transit leg for the periods or states involved.
+4. Do not treat the largest group as the cause. A change spread across many states and sellers points to something common to them, which the data may not record.
+5. Say what the data cannot show. These are correlations in observational data. Never claim that freight cost causes delays, or that a few sellers cause most late deliveries, unless a tool result shows it.

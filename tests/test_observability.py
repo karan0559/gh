@@ -28,8 +28,8 @@ def log_lines():
 
 
 @pytest.fixture()
-def client(tmp_path, sales_db_path):
-    return make_client(tmp_path, sales_db_path)
+def client(tmp_path, olist_db_path):
+    return make_client(tmp_path, olist_db_path)
 
 
 def test_one_request_id_reaches_the_response_trace_audit_and_every_run_log_line(client, log_lines):

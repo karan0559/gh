@@ -177,9 +177,9 @@ def test_a_finding_must_cite_something():
 @pytest.mark.parametrize(
     "text",
     [
-        "P-26 and CU-B001 and C-03 in Q3 2026",
+        "Seller 4a3ca9315b744ce9f8e9374361493884 in Q3 2026, H1 2018, 2018-03 and 2018-Q1",
         "FY2026 and Mar 2026 and 2025",
-        "Evidence compare_periods#caf72a70 and glossary:net_revenue",
+        "Evidence compare_periods#caf72a70 and glossary:late_delivery_rate, with 1-2 star and 5-star reviews",
         "On 2026-06-30 and on 30 Jun 2026",
     ],
 )
@@ -188,8 +188,8 @@ def test_ids_periods_and_dates_are_not_quantities(text):
 
 
 def test_unicode_hyphens_in_ids_are_not_read_as_numbers():
-    """Found in a real run: gpt-oss wrote P\u201121 with a non-breaking hyphen."""
-    assert extract_quantities("P\u201121, P\u201116 and CU\u2011B001") == []
+    """Found in a real run: gpt-oss wrote IDs and ratings with non-breaking hyphens."""
+    assert extract_quantities("1\u20112 star reviews and 2018\u201103") == []
     assert check("It ended on 2026\u201106\u201130.").passed
 
 

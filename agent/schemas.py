@@ -6,18 +6,18 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from tools.dataset import State
 from tools.metrics import GroupBy, MetricName
 
 Intent = Literal["kpi_lookup", "root_cause", "comparison", "definition", "report_share", "unknown"]
-Region = Literal["North", "South", "East", "West"]
 Comparison = Literal["previous_period", "year_on_year"]
 ToolName = Literal[
     "get_schema",
     "lookup_glossary",
     "compute_metric",
     "compare_periods",
-    "decompose_change",
-    "check_evidence",
+    "explain_rate_change",
+    "check_delivery_stage",
     "run_sql",
     "calc",
 ]
@@ -31,7 +31,7 @@ class Classification(BaseModel):
     intent: Intent
     confidence: float = Field(ge=0, le=1)
     metric: MetricName | None = None
-    region: Region | None = None
+    state: State | None = None
     group_by: GroupBy | None = None
     comparison: Comparison | None = None
 

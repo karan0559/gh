@@ -1,39 +1,59 @@
 """The no-LLM path: a fixed plan and a template answer, used when the LLM is unavailable or turned off.
 
-It follows the analysis playbook and holds no knowledge of the planted story. Which products and customers it
-investigates comes only from earlier tool results, and a test checks this file contains no planted ID.
+It follows the analysis playbook and holds no knowledge of any finding. Which states and sellers it names comes only
+from earlier tool results, and every number in a template is copied from a result, so the verifier can check it.
+Descriptive rules (such as "most late orders were handed over on time, so the time was lost in transit") restate
+what a result shows; they never name a cause the data does not record.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from typing import Any
 
-from agent.entities import Entities, NamedPeriod
+from agent.entities import Entities, NamedPeriod, is_state_gap
 from agent.registry import ToolCall
 from agent.schemas import Draft, Finding, PlannedStep
+from tools.dataset import STATE_NAMES
+from tools.metrics import METRICS
 
-TOP_PRODUCTS_FOR_STOCK = 8
-TOP_PRODUCTS_FOR_RETURNS = 5
-TOP_CUSTOMERS = 3
-TOP_UNEXPLAINED = 3
-MIN_RETURNS_FOR_SPIKE = 10
-RETURN_SPIKE_RATIO = 2
-DECOMPOSE_TOP_N = 8
-MIN_CUSTOMER_SHARE_PCT = 2.0
+TOP_ROWS = 8
+SELLER_TOP_N = 5
 MAX_ANSWER_CHARS = 900
 SEASONAL_YEAR_ON_YEAR_BAND_PCT = 5.0
+CONCENTRATED_SHARE_PCT = 25.0  # one group holding more than this share of a change counts as concentrated
 METRIC_LABELS = {
-    "net_revenue": "Net revenue",
-    "gross_revenue": "Gross revenue",
+    "late_delivery_rate": "Late-delivery rate",
+    "on_time_rate": "On-time rate",
+    "avg_days_late": "Average days late",
+    "avg_delivery_days": "Average delivery time",
+    "avg_review_score": "Average review score",
+    "low_review_rate": "Low-review rate",
+    "cancellation_rate": "Cancellation rate",
     "order_count": "Order count",
-    "aov": "Average order value",
-    "return_rate": "Return rate",
+    "delivered_orders": "Delivered orders",
+    "gmv": "GMV",
+    "freight_share": "Freight share",
+    "late_hand_over_rate": "Late hand-over rate",
 }
-_OTHER_GROUP = "all_other"
-EVIDENCE_TOOLS = ("check_evidence", "run_sql")
+GROUP_LABELS = {
+    "customer_state": "customer state",
+    "seller": "seller",
+    "seller_state": "seller state",
+    "month": "month",
+    "quarter": "quarter",
+    "lateness": "delivery outcome",
+}
+CAVEAT = (
+    "These results show where and when the change happened, not why: the data does not record causes such as "
+    "carrier capacity, weather or strikes."
+)
+
+
+# ---------------------------------------------------------------------------------------------------- plans
 
 
 def _period_arg(period: NamedPeriod) -> dict[str, str]:
@@ -44,32 +64,44 @@ def _filters_arg(entities: Entities) -> dict[str, Any]:
     return entities.filters().model_dump(exclude_none=True)
 
 
+def _is_rate(metric: str) -> bool:
+    return METRICS[metric].denominator is not None
+
+
+def _metric(entities: Entities) -> str:
+    return entities.metric or "late_delivery_rate"
+
+
+def _stage_step(entities: Entities, period: NamedPeriod, why: str, group_by: str | None = None) -> PlannedStep:
+    args: dict[str, Any] = {"period": _period_arg(period), "filters": _filters_arg(entities)}
+    if group_by:
+        args["group_by"] = group_by
+    if len(entities.states) > 1:
+        args["states"] = entities.states
+    if entities.min_delivered:
+        args["min_delivered"] = entities.min_delivered
+    return PlannedStep(tool="check_delivery_stage", args=args, why=why)
+
+
 def first_steps(intent: str, entities: Entities, question: str) -> list[PlannedStep]:
     """The opening steps for each kind of question."""
     if intent == "definition":
         return [PlannedStep(tool="lookup_glossary", args={"term": question}, why="Find the definition.")]
     if entities.target is None:
         return []
-    metric = entities.metric or "net_revenue"
-    if intent == "kpi_lookup":
-        args: dict[str, Any] = {
-            "metric": metric,
-            "period": _period_arg(entities.target),
-            "filters": _filters_arg(entities),
-        }
-        if entities.group_by:
-            args["group_by"] = entities.group_by
-        return [PlannedStep(tool="compute_metric", args=args, why="Look up the metric.")]
+    if intent == "kpi_lookup" or (intent == "comparison" and len(entities.states) > 1 and len(entities.periods) == 1):
+        return _lookup_steps(entities)
+    if is_state_gap(intent, entities):
+        return _state_gap_steps(entities)
     if entities.baseline is None:
         return []
     if intent == "comparison":
-        group_by = entities.group_by or ("region" if len(entities.regions) > 1 else None)
-        filters = _filters_arg(entities)
-        args = {
-            "metric": metric,
+        group_by = entities.group_by or ("customer_state" if len(entities.states) > 1 else None)
+        args: dict[str, Any] = {
+            "metric": _metric(entities),
             "period_a": _period_arg(entities.baseline),
             "period_b": _period_arg(entities.target),
-            "filters": filters,
+            "filters": _filters_arg(entities),
         }
         if group_by:
             args["group_by"] = group_by
@@ -77,21 +109,52 @@ def first_steps(intent: str, entities: Entities, question: str) -> list[PlannedS
     return _root_cause_opening(entities)
 
 
+def _lookup_steps(entities: Entities) -> list[PlannedStep]:
+    assert entities.target is not None
+    group_by = entities.group_by or ("customer_state" if len(entities.states) > 1 else None)
+    filters = {} if len(entities.states) > 1 else _filters_arg(entities)
+    args: dict[str, Any] = {"metric": _metric(entities), "period": _period_arg(entities.target), "filters": filters}
+    if group_by:
+        args["group_by"] = group_by
+    if entities.min_delivered:
+        args["min_delivered"] = entities.min_delivered
+    steps = [PlannedStep(tool="compute_metric", args=args, why="Look up the metric.")]
+    if entities.stage:
+        stage_group = group_by if group_by in ("customer_state", "seller", "seller_state") else None
+        steps.append(_stage_step(entities, entities.target, "Find where late orders lose time.", stage_group))
+    return steps
+
+
+def _state_gap_steps(entities: Entities) -> list[PlannedStep]:
+    assert entities.target is not None
+    metric = _metric(entities)
+    return [
+        PlannedStep(
+            tool="compute_metric",
+            args={"metric": metric, "period": _period_arg(entities.target), "group_by": "customer_state"},
+            why="Size the gap between the states.",
+        ),
+        _stage_step(
+            entities, entities.target, "Compare seller hand-over and transit for these states.", "customer_state"
+        ),
+    ]
+
+
 def _root_cause_opening(entities: Entities) -> list[PlannedStep]:
-    """Playbook steps 1 to 4: peers, seasonality, then the bridge and breakdown."""
+    """Playbook steps 1 to 3: size and season, where it happened, and the delivery stage."""
     target, baseline = entities.target, entities.baseline
     assert target is not None and baseline is not None
-    filters = _filters_arg(entities)
+    metric, filters = _metric(entities), _filters_arg(entities)
     steps = [
         PlannedStep(
             tool="compare_periods",
             args={
-                "metric": "net_revenue",
+                "metric": metric,
                 "period_a": _period_arg(baseline),
                 "period_b": _period_arg(target),
-                "group_by": "region",
+                "filters": filters,
             },
-            why="Check whether peer regions moved the same way.",
+            why="Size the change.",
         )
     ]
     if entities.last_year_target is not None:
@@ -99,12 +162,12 @@ def _root_cause_opening(entities: Entities) -> list[PlannedStep]:
             PlannedStep(
                 tool="compare_periods",
                 args={
-                    "metric": "net_revenue",
+                    "metric": metric,
                     "period_a": _period_arg(entities.last_year_target),
                     "period_b": _period_arg(target),
-                    "group_by": "region",
+                    "filters": filters,
                 },
-                why="Compare with the same period last year, across regions.",
+                why="Compare with the same period a year earlier.",
             )
         )
     if entities.last_year_target is not None and entities.last_year_baseline is not None:
@@ -112,285 +175,327 @@ def _root_cause_opening(entities: Entities) -> list[PlannedStep]:
             PlannedStep(
                 tool="compare_periods",
                 args={
-                    "metric": "net_revenue",
+                    "metric": metric,
                     "period_a": _period_arg(entities.last_year_baseline),
                     "period_b": _period_arg(entities.last_year_target),
                     "filters": filters,
                 },
-                why="Check whether the same two periods moved this way last year, which would suggest seasonality.",
+                why="Did the same two periods move this way a year earlier? That would suggest seasonality.",
             )
         )
-    steps.append(
-        PlannedStep(
-            tool="decompose_change",
-            args={
-                "period_a": _period_arg(baseline),
-                "period_b": _period_arg(target),
-                "filters": filters,
-                "dimensions": ["product", "channel", "customer"],
-                "top_n": DECOMPOSE_TOP_N,
-            },
-            why="Split the change into gross, discount and refund effects, and find where it happened.",
+    pair = {"period_a": _period_arg(baseline), "period_b": _period_arg(target), "filters": filters}
+    if not _is_rate(metric):
+        steps.append(
+            PlannedStep(
+                tool="compare_periods",
+                args={"metric": metric, **pair, "group_by": "customer_state"},
+                why="Find which states the change came from.",
+            )
         )
-    )
+        return steps
+    dimensions = ["seller"] if entities.states else ["customer_state", "seller"]
+    for dimension in dimensions:
+        args: dict[str, Any] = {"metric": metric, **pair, "dimension": dimension}
+        if dimension == "seller":
+            args["top_n"] = SELLER_TOP_N
+        steps.append(
+            PlannedStep(tool="explain_rate_change", args=args, why=f"Split the change by {GROUP_LABELS[dimension]}.")
+        )
+    steps.append(_stage_step(entities, baseline, "Hand-over and transit before the change."))
+    steps.append(_stage_step(entities, target, "Hand-over and transit after the change."))
     return steps
 
 
-def _decomposition(calls: Sequence[ToolCall]) -> ToolCall | None:
-    return next((call for call in calls if call.ok and call.tool == "decompose_change"), None)
-
-
-def _contributions(call: ToolCall, dimension: str) -> list[dict[str, Any]]:
-    assert call.result is not None
-    for item in call.result["decompositions"]:
-        if item["dimension"] == dimension:
-            return [row for row in item["contributions"] if row["group"] != _OTHER_GROUP]
-    return []
-
-
-def _falling(call: ToolCall, dimension: str, limit: int) -> list[dict[str, Any]]:
-    rows = [row for row in _contributions(call, dimension) if row["change"] < 0]
-    return sorted(rows, key=lambda row: row["change"])[:limit]
+def playbook_comparisons(entities: Entities) -> list[PlannedStep]:
+    """Playbook step 1 (the change, last year, the same two periods last year). An LLM run gets these from code,
+    because on 17 Nov the model compared the wrong periods and called a seasonal dip 'not seasonal'."""
+    if entities.target is None or entities.baseline is None:
+        return []
+    return [step for step in _root_cause_opening(entities) if step.tool == "compare_periods"][:3]
 
 
 def next_steps(intent: str, entities: Entities, calls: Sequence[ToolCall]) -> list[PlannedStep]:
-    """Finish the playbook: first any missing comparison or breakdown, then the cause checks (step 4).
-
-    When an LLM stops partway, it may have run other comparisons than the playbook needs, or none. Found in the
-    real-LLM evaluation: South lost its seasonal verdict because the fallback only ever added cause checks.
-    """
-    if intent != "root_cause" or entities.target is None or entities.baseline is None:
+    """Finish the playbook: any opening step that has not run yet. When an LLM stops partway, code completes it."""
+    if intent != "root_cause" or entities.target is None:
         return []
+    opening = _state_gap_steps(entities) if is_state_gap(intent, entities) else None
+    if opening is None:
+        if entities.baseline is None:
+            return []
+        opening = _root_cause_opening(entities)
     ran = {_step_key(call.tool, call.args) for call in calls}
-    missing = [
-        step
-        for step in _root_cause_opening(entities)
-        if not _covered(step, calls) and _step_key(step.tool, step.args) not in ran
-    ]
-    if missing:
-        return missing
-    decomposition = _decomposition(calls)
-    if decomposition is None:
-        return []
-    return [step for step in _evidence_steps(entities, decomposition) if _step_key(step.tool, step.args) not in ran]
-
-
-def _covered(step: PlannedStep, calls: Sequence[ToolCall]) -> bool:
-    """Whether a successful call already answers this playbook step, whatever its exact arguments were."""
-    for call in calls:
-        if not (call.ok and call.result and call.tool == step.tool):
-            continue
-        same = (
-            call.result["period_a"]["start"] == step.args["period_a"]["start"]
-            and call.result["period_b"]["end"] == step.args["period_b"]["end"]
-        )
-        if call.tool == "decompose_change" and same:
-            return True
-        if call.tool == "compare_periods" and same and bool(call.result["group_by"]) == ("group_by" in step.args):
-            return True
-    return False
+    return [step for step in opening if _step_key(step.tool, step.args) not in ran and not _covered(step, calls)]
 
 
 def _step_key(tool: str, args: dict[str, Any]) -> str:
     return json.dumps([tool, args], sort_keys=True, default=str)
 
 
-def _evidence_steps(entities: Entities, decomposition: ToolCall) -> list[PlannedStep]:
-    """The playbook's cause checks, aimed at the movements the breakdown found."""
-    assert entities.target is not None and entities.baseline is not None
-    base: dict[str, Any] = {"period_a": _period_arg(entities.baseline), "period_b": _period_arg(entities.target)}
-    if len(entities.regions) == 1:
-        base["region"] = entities.regions[0]
-    products = [row["group"] for row in _falling(decomposition, "product", TOP_PRODUCTS_FOR_STOCK)]
-    by_refund = sorted(_contributions(decomposition, "product"), key=lambda row: row["refund_effect"])
-    refund_products = [row["group"] for row in by_refund[:TOP_PRODUCTS_FOR_RETURNS] if row["refund_effect"] < 0]
-    customers = [row["group"] for row in _falling(decomposition, "customer", TOP_CUSTOMERS)]
-    steps = []
-    if products:
-        steps.append(
-            PlannedStep(
-                tool="check_evidence",
-                args={**base, "check": "stock", "product_ids": products},
-                why="Did the products that fell run out of stock, with sales stopping?",
-            )
-        )
-    if refund_products:
-        steps.append(
-            PlannedStep(
-                tool="check_evidence",
-                args={**base, "check": "returns", "product_ids": refund_products},
-                why="Did return reasons change for the products with the largest refund effect?",
-            )
-        )
-    if customers:
-        steps.append(
-            PlannedStep(
-                tool="check_evidence",
-                args={**base, "check": "last_orders", "customer_ids": customers},
-                why="Did the customers that fell stop ordering?",
-            )
-        )
-    steps.append(
-        PlannedStep(
-            tool="check_evidence",
-            args={**base, "check": "campaigns"},
-            why="Did a campaign end between the two periods?",
-        )
-    )
-    return steps
-
-
-def inr(value: float) -> str:
-    amount = abs(value)
-    return f"₹{amount / 1e6:,.2f}M" if amount >= 1e6 else f"₹{amount:,.0f}"
-
-
-def _percent(value: float) -> str:
-    return f"{abs(value):.2f}%"
-
-
-def _direction(value: float) -> str:
-    return "fell" if value < 0 else "rose"
-
-
-def _sql_with_column(calls: Sequence[ToolCall], column: str) -> ToolCall | None:
+def _covered(step: PlannedStep, calls: Sequence[ToolCall]) -> bool:
+    """Whether a successful call already answers this step, whatever its exact optional arguments were."""
     for call in calls:
-        if call.ok and call.tool in EVIDENCE_TOOLS and call.result and column in call.result["columns"]:
+        if not (call.ok and call.result and call.tool == step.tool):
+            continue
+        result, args = call.result, step.args
+        if "period_a" in args:
+            same = (
+                result["period_a"]["start"] == args["period_a"]["start"]
+                and result["period_b"]["end"] == args["period_b"]["end"]
+            )
+            if same and result.get("dimension", result.get("group_by")) == args.get("dimension", args.get("group_by")):
+                return True
+        elif "period" in args and result["period"]["start"] == args["period"]["start"]:
+            if result["period"]["end"] == args["period"]["end"] and result.get("group_by") == args.get("group_by"):
+                return True
+    return False
+
+
+# ---------------------------------------------------------------------------------------------------- formatting
+
+
+def fixed(value: float, minimum_decimals: int = 2) -> str:
+    """Enough decimals that the rounding stays within the verifier's 0.5% tolerance: 0.31 is too coarse for
+    0.312, so small effects get 3 or 4 decimals while 4.5005 still prints as 4.50."""
+    size = abs(value)
+    decimals = minimum_decimals if size == 0 else max(minimum_decimals, math.ceil(2 - math.log10(size)))
+    return f"{abs(value):,.{min(decimals, 6)}f}"
+
+
+def signed(value: float) -> str:
+    return f"{'+' if value >= 0 else '-'}{fixed(value)}"
+
+
+def brl(value: float) -> str:
+    amount = abs(value)
+    return f"R${amount / 1e6:,.2f}M" if amount >= 1e6 else f"R${amount:,.2f}"
+
+
+def value_text(metric: str, value: float | None) -> str:
+    if value is None:
+        return "no data"
+    unit = METRICS[metric].unit
+    if unit == "percent":
+        return f"{fixed(value)}%"
+    if unit == "days":
+        return f"{fixed(value)} days"
+    if unit == "score":
+        return fixed(value, 3)
+    if unit == "brl":
+        return brl(value)
+    return f"{value:,.0f}"
+
+
+def change_text(metric: str, change: float) -> str:
+    unit = METRICS[metric].unit
+    direction = "up" if change > 0 else "down"
+    if unit == "percent":
+        return f"{direction} {fixed(change)} percentage points"
+    if unit == "days":
+        return f"{direction} {fixed(change)} days"
+    if unit == "score":
+        return f"{direction} {fixed(change, 3)}"
+    if unit == "brl":
+        return f"{direction} {brl(change)}"
+    return f"{direction} {abs(change):,.0f}"
+
+
+def _state_label(code: str) -> str:
+    return f"{code} ({STATE_NAMES[code]})" if code in STATE_NAMES else code
+
+
+def _group_label(group_by: str | None, group: str) -> str:
+    if group_by == "customer_state" or group_by == "seller_state":
+        return _state_label(group)
+    if group_by == "lateness":
+        return {"late": "late orders", "on_time": "on-time orders", "not_delivered": "orders not delivered"}.get(
+            group, group
+        )
+    return group
+
+
+def _base(metric: str) -> str:
+    """Which count a metric is measured over: delivered orders for delivery measures, all orders otherwise."""
+    return "delivered" if METRICS[metric].denominator == "SUM(is_delivered)" or metric == "gmv" else "orders"
+
+
+def _scope(entities: Entities, metric: str) -> str:
+    label = METRIC_LABELS[metric]
+    if len(entities.states) == 1:
+        return f"{label} for {_state_label(entities.states[0])}"
+    if len(entities.seller_ids) == 1:
+        return f"{label} for seller {entities.seller_ids[0]}"
+    return label
+
+
+def _first_ok(calls: Sequence[ToolCall], tool: str, **match: Any) -> ToolCall | None:
+    for call in calls:
+        if call.ok and call.tool == tool and call.result and all(call.result.get(k) == v for k, v in match.items()):
             return call
     return None
 
 
-def _sql_rows(call: ToolCall, region: str | None = None) -> list[dict[str, Any]]:
-    """Rows as dicts. With a region, rows for other regions are dropped.
-
-    Found in a real-LLM evaluation run: the model ran the campaign check without a region, and the template then
-    named another region's campaign as a cause of North's fall.
-    """
-    assert call.result is not None
-    rows = [dict(zip(call.result["columns"], row)) for row in call.result["rows"]]
-    if region and "region" in call.result["columns"]:
-        rows = [row for row in rows if row["region"] in (region, "all")]
-    return rows
-
-
-def _comparison(
-    calls: Sequence[ToolCall], period_a: NamedPeriod | None, period_b: NamedPeriod | None, grouped: bool | None
-) -> ToolCall | None:
-    """The comparison of exactly these two periods. Matching on the first period alone once picked up a
-    comparison of different quarters that an LLM had run, and mislabelled it."""
-    if period_a is None or period_b is None:
+def _comparison(calls: Sequence[ToolCall], a: NamedPeriod | None, b: NamedPeriod | None) -> ToolCall | None:
+    """The ungrouped comparison of exactly these two periods."""
+    if a is None or b is None:
         return None
     for call in calls:
-        if call.ok and call.tool == "compare_periods" and call.result:
-            same_periods = (
-                call.result["period_a"]["start"] == period_a.start.isoformat()
-                and call.result["period_b"]["end"] == period_b.end.isoformat()
-            )
-            if same_periods and (grouped is None or bool(call.result["group_by"]) == grouped):
+        if call.ok and call.tool == "compare_periods" and call.result and call.result["group_by"] is None:
+            if (
+                call.result["period_a"]["start"] == a.start.isoformat()
+                and call.result["period_b"]["end"] == b.end.isoformat()
+            ):
                 return call
     return None
 
 
-def _region_row(call: ToolCall, region: str | None) -> dict[str, Any]:
-    assert call.result is not None
-    if region:
-        for row in call.result["rows"]:
-            if row["group"] == region:
-                return row
-    return call.result["total"]
+def _stage_for(calls: Sequence[ToolCall], period: NamedPeriod) -> ToolCall | None:
+    for call in calls:
+        if call.ok and call.tool == "check_delivery_stage" and call.result:
+            if (
+                call.result["period"]["start"] == period.start.isoformat()
+                and call.result["period"]["end"] == period.end.isoformat()
+            ):
+                return call
+    return None
 
 
-def _subject(entities: Entities, metric: str = "net_revenue") -> str:
-    label = METRIC_LABELS[metric]
-    return f"{entities.regions[0]} {label.lower()}" if len(entities.regions) == 1 else label
+# ---------------------------------------------------------------------------------------------------- drafts
 
 
-def _context_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Finding]:
-    """Playbook steps 1 and 2: how big the change is, and whether it is local and new."""
-    region = entities.regions[0] if len(entities.regions) == 1 else None
-    assert entities.target is not None and entities.baseline is not None
-    findings = []
-    peers = _comparison(calls, entities.baseline, entities.target, grouped=True)
-    if peers and peers.evidence_id and peers.result:
-        row = _region_row(peers, region)
-        if row["pct_change"] is not None:
-            findings.append(
-                Finding(
-                    claim=f"{_subject(entities)} {_direction(row['change'])} {_percent(row['pct_change'])}, from "
-                    f"{inr(row['value_a'])} in {entities.baseline.label} to {inr(row['value_b'])} in "
-                    f"{entities.target.label}.",
-                    evidence=[peers.evidence_id],
-                )
-            )
-        others = (
-            [item for item in peers.result["rows"] if item["group"] not in (region, "unassigned")] if region else []
+def _kpi_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
+    call = _first_ok(calls, "compute_metric")
+    if call is None or call.result is None or call.evidence_id is None:
+        return None
+    result, label = call.result, (entities.target.label if entities.target else "the period")
+    metric, group_by = result["metric"], result["group_by"]
+    base = _base(metric)
+    count = result["delivered"] if base == "delivered" else result["orders"]
+    claim = (
+        f"{_scope(entities, metric)} in {label} was {value_text(metric, result['value'])}, across {count:,} "
+        f"{'delivered orders' if base == 'delivered' else 'orders'}."
+    )
+    findings = [Finding(claim=claim, evidence=[call.evidence_id])]
+    rows = result["rows"]
+    if len(entities.states) > 1 and group_by == "customer_state":
+        rows = [row for row in rows if row["group"] in entities.states] or rows
+    if rows:
+        listed = "; ".join(
+            f"{_group_label(group_by, row['group'])} {value_text(metric, row['value'])} "
+            f"({row[base]:,} {'delivered' if base == 'delivered' else 'orders'})"
+            for row in rows[: 12 if group_by in ("month", "quarter") else TOP_ROWS]
         )
-        if others and all(item["pct_change"] is not None for item in others):
-            changes = ", ".join(
-                f"{item['group']} {_direction(item['change'])} {_percent(item['pct_change'])}" for item in others
-            )
-            findings.append(Finding(claim=f"Over the same periods, {changes}.", evidence=[peers.evidence_id]))
-    seasonal = _comparison(calls, entities.last_year_baseline, entities.last_year_target, grouped=False)
-    if seasonal and seasonal.evidence_id and seasonal.result and seasonal.result["total"]["pct_change"] is not None:
-        total = seasonal.result["total"]
+        findings.append(Finding(claim=f"By {GROUP_LABELS[group_by]}: {listed}.", evidence=[call.evidence_id]))
+    if result["min_delivered"]:
         findings.append(
             Finding(
-                claim=f"Between the same two periods a year earlier, {_subject(entities)} "
-                f"{_direction(total['change'])} {_percent(total['pct_change'])}, so a change in this direction can "
-                "be partly seasonal.",
-                evidence=[seasonal.evidence_id],
+                claim=f"Only groups with at least {result['min_delivered']} delivered orders are compared; "
+                f"{result['groups_below_minimum']:,} smaller groups are left out.",
+                evidence=[call.evidence_id],
             )
         )
-    yearly = _comparison(calls, entities.last_year_target, entities.target, grouped=True)
-    if yearly and yearly.evidence_id and entities.last_year_target:
-        row = _region_row(yearly, region)
-        if row["pct_change"] is not None:
-            findings.append(
-                Finding(
-                    claim=f"Compared with {entities.last_year_target.label}, {_subject(entities)} in "
-                    f"{entities.target.label} {_direction(row['change'])} {_percent(row['pct_change'])}.",
-                    evidence=[yearly.evidence_id],
-                )
+    if result.get("grain") == "order_seller":
+        findings.append(Finding(claim=result["grain_note"], evidence=[call.evidence_id]))
+    findings += _stage_findings(_first_ok(calls, "check_delivery_stage"))
+    summary = claim if not rows else f"{claim} {findings[1].claim}"
+    return Draft(summary=summary[:MAX_ANSWER_CHARS], findings=findings)
+
+
+def _stage_verdict(row: dict[str, Any]) -> str:
+    """What the hand-over split shows for one group's late orders. A description of the data, not a cause."""
+    share = row["late_orders_with_late_hand_over_pct"]
+    if share is None:
+        return "it had no late orders"
+    if share >= 50:
+        return f"{fixed(share)}% of its late orders were handed over late, so most lost time at the seller stage"
+    return f"only {fixed(share)}% of its late orders were handed over late, so most lost time in transit"
+
+
+def _stage_findings(stage: ToolCall | None) -> list[Finding]:
+    if stage is None or stage.result is None or stage.evidence_id is None:
+        return []
+    result, group_by = stage.result, stage.result["group_by"]
+    rows = result["rows"][:SELLER_TOP_N] if group_by else [result["total"]]
+    findings = []
+    for row in rows:
+        name = _group_label(group_by, row["group"]) if group_by else "Overall"
+        findings.append(
+            Finding(
+                claim=f"{name}: {fixed(row['late_pct'])}% of single-seller delivered orders were late; "
+                f"{_stage_verdict(row)}. Average carrier leg {fixed(row['avg_carrier_leg_days'])} days against "
+                f"{fixed(row['avg_promised_days'])} promised days.",
+                evidence=[stage.evidence_id],
             )
+        )
     return findings
 
 
-def _seasonal_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding | None:
-    """Seasonal means it moved the same way last year and is about level with last year (playbook step 1)."""
-    region = entities.regions[0] if len(entities.regions) == 1 else None
-    peers = _comparison(calls, entities.baseline, entities.target, grouped=True)
-    seasonal = _comparison(calls, entities.last_year_baseline, entities.last_year_target, grouped=False)
-    yearly = _comparison(calls, entities.last_year_target, entities.target, grouped=True)
-    if not (peers and seasonal and yearly and peers.evidence_id and seasonal.evidence_id and yearly.evidence_id):
+def _comparison_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
+    if len(entities.states) > 1 and len(entities.periods) == 1:
+        return _kpi_draft(entities, calls)
+    call = _comparison(calls, entities.baseline, entities.target) or _first_ok(calls, "compare_periods")
+    if call is None or call.result is None or call.evidence_id is None or entities.target is None:
         return None
-    if not seasonal.result:  # _comparison only returns calls with a result; this tells the type checker
-        return None
-    now, before = _region_row(peers, region), seasonal.result["total"]
-    against_last_year = _region_row(yearly, region)["pct_change"]
-    if None in (now["change"], before["change"], before["pct_change"], against_last_year):
-        return None
-    same_direction = (now["change"] < 0) == (before["change"] < 0)
-    if not same_direction or abs(against_last_year) > SEASONAL_YEAR_ON_YEAR_BAND_PCT:
-        return None
-    return Finding(
-        claim=f"This looks seasonal, not an anomaly: the same move happened a year earlier "
-        f"({_percent(before['pct_change'])}), and the level differs from last year by only "
-        f"{_percent(against_last_year)}.",
-        evidence=[seasonal.evidence_id, yearly.evidence_id],
+    assert entities.baseline is not None
+    result, metric = call.result, call.result["metric"]
+    total = result["total"]
+    claim = (
+        f"{_scope(entities, metric)} was {value_text(metric, total['value_a'])} in {entities.baseline.label} and "
+        f"{value_text(metric, total['value_b'])} in {entities.target.label}"
     )
+    if total["change"] is not None:
+        claim += f", {change_text(metric, total['change'])}"
+        if total["pct_change"] is not None and result["unit"] == "percent":
+            claim += f" ({fixed(total['pct_change'])}% relative)"
+    findings = [Finding(claim=f"{claim}.", evidence=[call.evidence_id])]
+    rows = [row for row in result["rows"] if row["change"] is not None]
+    if rows and result["group_by"]:
+        listed = "; ".join(
+            f"{_group_label(result['group_by'], row['group'])} {change_text(metric, row['change'])}"
+            for row in rows[:TOP_ROWS]
+        )
+        findings.append(Finding(claim=f"By {GROUP_LABELS[result['group_by']]}: {listed}.", evidence=[call.evidence_id]))
+    return Draft(summary=f"{claim}.", findings=findings)
 
 
-def playbook_comparisons(entities: Entities) -> list[PlannedStep]:
-    """Playbook step 1 (peers, last year, the same two periods last year). An LLM run gets these from code, because
-    on 17 Nov the model compared the wrong periods and called South's seasonal dip 'not seasonal'."""
-    if entities.target is None or entities.baseline is None:
-        return []
-    return [step for step in _root_cause_opening(entities) if step.tool == "compare_periods"]
+def _season_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Finding]:
+    findings = []
+    yearly = _comparison(calls, entities.last_year_target, entities.target)
+    if yearly and yearly.result and yearly.evidence_id and entities.last_year_target and entities.target:
+        total, metric = yearly.result["total"], yearly.result["metric"]
+        if total["change"] is not None:
+            findings.append(
+                Finding(
+                    claim=f"Against {entities.last_year_target.label} ({value_text(metric, total['value_a'])}), "
+                    f"{entities.target.label} is {change_text(metric, total['change'])}.",
+                    evidence=[yearly.evidence_id],
+                )
+            )
+    seasonal = seasonal_finding(entities, calls)
+    if seasonal:
+        findings.append(seasonal)
+    return findings
 
 
 def seasonal_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding | None:
-    """The code's seasonality verdict as a finding, or None when the change is not seasonal or cannot be judged."""
-    return _seasonal_finding(entities, calls)
+    """Seasonal means it moved the same way a year earlier and is about level with last year (playbook step 1)."""
+    now = _comparison(calls, entities.baseline, entities.target)
+    before = _comparison(calls, entities.last_year_baseline, entities.last_year_target)
+    yearly = _comparison(calls, entities.last_year_target, entities.target)
+    if not (now and before and yearly and now.result and before.result and yearly.result):
+        return None
+    if not (before.evidence_id and yearly.evidence_id):
+        return None
+    change_now, change_before = now.result["total"]["change"], before.result["total"]["change"]
+    before_pct, against_last_year = before.result["total"]["pct_change"], yearly.result["total"]["pct_change"]
+    if None in (change_now, change_before, before_pct, against_last_year):
+        return None
+    if (change_now < 0) != (change_before < 0) or abs(against_last_year) > SEASONAL_YEAR_ON_YEAR_BAND_PCT:
+        return None
+    return Finding(
+        claim=f"This looks seasonal, not an anomaly: the same move happened a year earlier ({fixed(before_pct)}% "
+        f"relative), and the level differs from last year by only {fixed(against_last_year)}%.",
+        evidence=[before.evidence_id, yearly.evidence_id],
+    )
 
 
 _DENIES_SEASONAL = re.compile(
@@ -406,214 +511,127 @@ def denies_seasonality(text: str) -> str | None:
     return match[0] if match else None
 
 
-def _bridge_finding(decomposition: ToolCall) -> Finding:
-    assert decomposition.result is not None and decomposition.evidence_id is not None
-    total = decomposition.result["total"]
-    return Finding(
-        claim=f"The change of {inr(total['change'])} splits into a gross revenue effect of "
-        f"{inr(total['gross_effect'])} ({_direction(total['gross_effect'])}), a discount effect of "
-        f"{inr(total['discount_effect'])} "
-        f"({'lower discounts' if total['discount_effect'] >= 0 else 'higher discounts'}) and a refund effect of "
-        f"{inr(total['refund_effect'])} ({'lower refunds' if total['refund_effect'] >= 0 else 'higher refunds'}).",
-        evidence=[decomposition.evidence_id],
-    )
-
-
-def _stock_findings(
-    decomposition: ToolCall, calls: Sequence[ToolCall], explained: set[str], region: str | None
-) -> list[Finding]:
-    stock = _sql_with_column(calls, "zero_stock_weeks")
-    if stock is None or stock.evidence_id is None or decomposition.evidence_id is None:
-        return []
-    changes = {row["group"]: row for row in _contributions(decomposition, "product")}
+def _explain_findings(calls: Sequence[ToolCall]) -> list[Finding]:
     findings = []
-    for row in _sql_rows(stock, region):
-        product = row["product_id"]
-        # Stock records can read zero while sales continue, so zero stock alone is not evidence of a stockout.
-        if product in changes and row.get("stockout", int(row["lines_sold_in_zero_weeks"] == 0)) == 1:
-            explained.add(product)
-            findings.append(
-                Finding(
-                    claim=f"Stockout: {product} had {row['zero_stock_weeks']} zero-stock weeks, with week starts from "
-                    f"{row['first_week']} to {row['last_week']} and no sales in those weeks, and its net revenue "
-                    f"{_direction(changes[product]['change'])} {inr(changes[product]['change'])}.",
-                    evidence=[stock.evidence_id, decomposition.evidence_id],
-                )
-            )
-    return findings
-
-
-def _campaign_findings(entities: Entities, decomposition: ToolCall, calls: Sequence[ToolCall]) -> list[Finding]:
-    campaigns = _sql_with_column(calls, "campaign_id")
-    if campaigns is None or campaigns.evidence_id is None or decomposition.evidence_id is None:
-        return []
-    assert entities.target is not None and decomposition.result is not None
-    total = decomposition.result["total"]
-    return [
-        Finding(
-            claim=f"Campaign end: {row['campaign_id']} ({row['discount_pct']:g}% discount) ended on {row['end_date']}, "
-            f"before {entities.target.label} began. Over the same change, gross revenue "
-            f"{_direction(total['gross_effect'])} {inr(total['gross_effect'])} and the discount effect was "
-            f"{inr(total['discount_effect'])}. The data shows the timing, not how much of the fall the campaign "
-            "caused.",
-            evidence=[campaigns.evidence_id, decomposition.evidence_id],
+    for call in calls:
+        if not (call.ok and call.tool == "explain_rate_change" and call.result and call.evidence_id):
+            continue
+        result = call.result
+        total, dimension = result["total"], result["dimension"]
+        if total["change"] is None:
+            continue
+        driver = (
+            "rates moving within groups"
+            if abs(total["rate_effect"]) >= abs(total["mix_effect"])
+            else ("orders shifting between groups")
         )
-        for row in _sql_rows(campaigns, entities.regions[0] if len(entities.regions) == 1 else None)
-    ]
-
-
-def _customer_findings(entities: Entities, decomposition: ToolCall, calls: Sequence[ToolCall]) -> list[Finding]:
-    last_orders = _sql_with_column(calls, "last_order")
-    if last_orders is None or last_orders.evidence_id is None or decomposition.evidence_id is None:
-        return []
-    assert entities.target is not None
-    changes = {row["group"]: row for row in _contributions(decomposition, "customer")}
-    findings = []
-    for row in _sql_rows(last_orders):
-        customer = row["customer_id"]
-        stopped = row.get("stopped", int(row["last_order"] < entities.target.start.isoformat())) == 1
-        if stopped and customer in changes:
-            findings.append(
-                Finding(
-                    claim=f"Lost customer: {customer} placed no completed orders after {row['last_order']}, and its "
-                    f"net revenue {_direction(changes[customer]['change'])} {inr(changes[customer]['change'])}.",
-                    evidence=[last_orders.evidence_id, decomposition.evidence_id],
-                )
+        top = [row for row in result["contributions"] if row["group"] != "all_other"][:3]
+        listed = "; ".join(f"{_group_label(dimension, row['group'])} {signed(row['contribution'])}" for row in top)
+        share = result["largest_group_share_of_change"]
+        spread = (
+            f"concentrated: the largest single {GROUP_LABELS[dimension]} accounts for {fixed(share)}% of it"
+            if share is not None and share > CONCENTRATED_SHARE_PCT
+            else f"spread out: the largest single {GROUP_LABELS[dimension]} accounts for only {fixed(share or 0)}% "
+            f"of it, and {result['groups_rising']:,} of {result['groups_total']:,} rose"
+        )
+        unit = "points" if result["unit"] == "percent" else result["unit"]
+        findings.append(
+            Finding(
+                claim=f"By {GROUP_LABELS[dimension]}, the rate effect was {signed(total['rate_effect'])} {unit} and "
+                f"the mix effect {signed(total['mix_effect'])} {unit}, so the change came mostly from {driver}. It is "
+                f"{spread}. Largest contributions: {listed}.",
+                evidence=[call.evidence_id],
             )
+        )
     return findings
 
 
-def _return_findings(
-    decomposition: ToolCall, calls: Sequence[ToolCall], explained: set[str], region: str | None
-) -> list[Finding]:
-    returns = _sql_with_column(calls, "returns_b")
-    if returns is None or returns.evidence_id is None or decomposition.evidence_id is None:
-        return []
-    changes = {row["group"]: row for row in _contributions(decomposition, "product")}
-    findings = []
-    for row in _sql_rows(returns, region):
-        spiked = row["returns_b"] >= MIN_RETURNS_FOR_SPIKE and row["returns_b"] >= RETURN_SPIKE_RATIO * row["returns_a"]
-        product = row["product_id"]
-        if spiked and product in changes:
-            explained.add(product)
-            findings.append(
-                Finding(
-                    claim=f"Returns spike: {product} returns with reason '{row['reason']}' rose from "
-                    f"{row['returns_a']} to {row['returns_b']}, and its refund effect on net revenue was "
-                    f"{inr(changes[product]['refund_effect'])}.",
-                    evidence=[returns.evidence_id, decomposition.evidence_id],
-                )
-            )
-    return findings
-
-
-def _unexplained_finding(decomposition: ToolCall, explained: set[str]) -> Finding | None:
-    rows = [row for row in _falling(decomposition, "product", TOP_PRODUCTS_FOR_STOCK) if row["group"] not in explained]
-    if not rows or decomposition.evidence_id is None:
+def _stage_change_finding(entities: Entities, calls: Sequence[ToolCall]) -> Finding | None:
+    if entities.baseline is None or entities.target is None:
         return None
-    listed = ", ".join(f"{row['group']} ({inr(row['change'])})" for row in rows[:TOP_UNEXPLAINED])
+    before, after = _stage_for(calls, entities.baseline), _stage_for(calls, entities.target)
+    if not (before and after and before.result and after.result and before.evidence_id and after.evidence_id):
+        return None
+    a, b = before.result["total"], after.result["total"]
+    if a["late_orders_with_late_hand_over_pct"] is None or b["late_orders_with_late_hand_over_pct"] is None:
+        return None
     return Finding(
-        claim=f"No cause found: {listed} also fell, but the stock and return checks found no evidence for them. "
-        "A large fall alone does not prove a cause, and it can be ordinary variation.",
-        evidence=[decomposition.evidence_id],
+        claim=f"Late orders handed over late by the seller: {fixed(a['late_orders_with_late_hand_over_pct'])}% in "
+        f"{entities.baseline.label} and {fixed(b['late_orders_with_late_hand_over_pct'])}% in {entities.target.label}. "
+        f"Average carrier leg: {fixed(a['avg_carrier_leg_days'])} and {fixed(b['avg_carrier_leg_days'])} days, against "
+        f"{fixed(a['avg_promised_days'])} and {fixed(b['avg_promised_days'])} promised days. "
+        f"In {entities.target.label}, {_stage_verdict(b).replace('its late orders', 'late orders')}.",
+        evidence=[before.evidence_id, after.evidence_id],
     )
 
 
-def _root_cause_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft:
-    decomposition = _decomposition(calls)
-    region = entities.regions[0] if len(entities.regions) == 1 else None
-    findings = _context_findings(entities, calls)
-    seasonal = _seasonal_finding(entities, calls)
+def _root_cause_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
+    if is_state_gap("root_cause", entities):
+        return _state_gap_draft(entities, calls)
+    headline = _comparison_draft(entities, calls)
+    if headline is None:
+        return None
+    findings = [headline.findings[0], *_season_findings(entities, calls), *_explain_findings(calls)]
+    stage = _stage_change_finding(entities, calls)
+    if stage:
+        findings.append(stage)
+    seasonal = seasonal_finding(entities, calls)
+    summary = headline.summary
     if seasonal:
-        findings.append(seasonal)
-    causes: list[Finding] = []
-    if decomposition is not None:
-        findings.append(_bridge_finding(decomposition))
-        explained: set[str] = set()
-        causes = [
-            *_stock_findings(decomposition, calls, explained, region),
-            *_campaign_findings(entities, decomposition, calls),
-            *_customer_findings(entities, decomposition, calls),
-            *_return_findings(decomposition, calls, explained, region),
-        ]
-        findings += causes
-        unexplained = _unexplained_finding(decomposition, explained)
-        if unexplained:
-            findings.append(unexplained)
-    headline = findings[0].claim if findings else "The tools returned no usable results."
-    verdict = f" {seasonal.claim}" if seasonal else ""
-    if not causes:
-        return Draft(summary=f"{headline}{verdict} No cause has separate supporting evidence.", findings=findings)
-    labels = "; ".join(_cause_label(finding) for finding in causes)
-    summary = f"{headline}{verdict} Separate evidence supports: {labels}. The rest of the change is not attributed."
-    return Draft(summary=summary, findings=findings)
+        summary += f" {seasonal.claim}"
+    elif stage and entities.target:
+        after = _stage_for(calls, entities.target)
+        assert after is not None and after.result is not None
+        verdict = _stage_verdict(after.result["total"]).replace("its late orders", "late orders")
+        summary += f" In {entities.target.label}, {verdict}."
+    return Draft(summary=f"{summary} {CAVEAT}"[: MAX_ANSWER_CHARS + len(CAVEAT)], findings=findings)
 
 
-def _cause_label(finding: Finding) -> str:
-    """'Stockout: P-99 had...' becomes 'stockout (P-99)'."""
-    kind, _, rest = finding.claim.partition(": ")
-    return f"{kind.lower()} ({rest.split()[0]})"
-
-
-def _metric_value(metric: str, value: float | None) -> str:
-    if value is None:
-        return "no data"
-    if metric in ("gross_revenue", "net_revenue"):
-        return inr(value)
-    if metric == "aov":
-        return f"₹{value:,.2f}"
-    if metric == "return_rate":
-        return f"{value * 100:.2f}%"
-    return f"{value:,.0f}"
-
-
-def _first_ok(calls: Sequence[ToolCall], tool: str) -> ToolCall | None:
-    return next((call for call in calls if call.ok and call.tool == tool and call.result), None)
-
-
-def _kpi_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
-    call = _first_ok(calls, "compute_metric")
-    if call is None:
+def _state_gap_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
+    rates = _first_ok(calls, "compute_metric")
+    stage = _first_ok(calls, "check_delivery_stage")
+    if rates is None or rates.result is None or rates.evidence_id is None or entities.target is None:
         return None
-    assert call.result is not None and call.evidence_id is not None
-    metric = call.result["metric"]
-    label = entities.target.label if entities.target else "the period"
-    claim = f"{_subject(entities, metric)} in {label} was {_metric_value(metric, call.result['value'])}."
-    if call.result["unassigned_value"] is not None:
-        claim += (
-            f" Orders with no region, reported separately: {_metric_value(metric, call.result['unassigned_value'])}."
-        )
-    findings = [Finding(claim=claim, evidence=[call.evidence_id])]
-    rows = sorted(call.result["rows"], key=lambda row: -abs(row["value"] or 0))
-    if rows:
-        listed = ", ".join(
-            f"{row['group']} {_metric_value(metric, row['value'])}" for row in rows[:TOP_PRODUCTS_FOR_STOCK]
-        )
-        findings.append(Finding(claim=f"By {call.result['group_by']}: {listed}.", evidence=[call.evidence_id]))
-    return Draft(summary=claim, findings=findings)
-
-
-def _comparison_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
-    call = _comparison(calls, entities.baseline, entities.target, None) or _first_ok(calls, "compare_periods")
-    if call is None or entities.target is None or entities.baseline is None:
+    metric = rates.result["metric"]
+    by_state = {row["group"]: row for row in rates.result["rows"]}
+    named = [by_state[state] for state in entities.states if state in by_state]
+    if not named:
         return None
-    assert call.result is not None and call.evidence_id is not None
-    metric, total = call.result["metric"], call.result["total"]
-    claim = (
-        f"{_subject(entities, metric)} was {_metric_value(metric, total['value_a'])} in {entities.baseline.label} and "
-        f"{_metric_value(metric, total['value_b'])} in {entities.target.label}"
-    )
-    if total["pct_change"] is not None:
-        claim += f", which {_direction(total['change'])} {_percent(total['pct_change'])}"
-    findings = [Finding(claim=f"{claim}.", evidence=[call.evidence_id])]
-    rows = [row for row in call.result["rows"] if row["pct_change"] is not None]
-    if rows:
-        listed = ", ".join(
-            f"{row['group']} {_direction(row['change'])} {_percent(row['pct_change'])}"
-            for row in sorted(rows, key=lambda row: -abs(row["change"]))[:TOP_PRODUCTS_FOR_STOCK]
+    listed = "; ".join(f"{_state_label(row['group'])} {value_text(metric, row['value'])}" for row in named)
+    headline = f"{METRIC_LABELS[metric]} over {entities.target.label}: {listed}."
+    findings = [Finding(claim=headline, evidence=[rates.evidence_id])]
+    summary = headline
+    if stage and stage.result and stage.evidence_id:
+        stage_rows = {row["group"]: row for row in stage.result["rows"]}
+        rows = [stage_rows[state] for state in entities.states if state in stage_rows]
+        for row in rows:
+            findings.append(
+                Finding(
+                    claim=f"{_state_label(row['group'])}: sellers handed over late on "
+                    f"{fixed(row['late_hand_over_pct'])}% of orders; the carrier leg averaged "
+                    f"{fixed(row['avg_carrier_leg_days'])} days against "
+                    f"{fixed(row['avg_promised_days'])} promised days, over an average distance of "
+                    f"{row['avg_distance_km']:,.0f} km.",
+                    evidence=[stage.evidence_id],
+                )
+            )
+        if len(rows) >= 2:
+            summary += f" {_gap_stage_sentence(rows)}"
+    findings.append(Finding(claim=CAVEAT, evidence=[rates.evidence_id]))
+    return Draft(summary=f"{summary} {CAVEAT}", findings=findings)
+
+
+def _gap_stage_sentence(rows: list[dict[str, Any]]) -> str:
+    """Which stage differs more between the worst and best state. A description, with no new numbers."""
+    worst, best = max(rows, key=lambda row: row["late_pct"]), min(rows, key=lambda row: row["late_pct"])
+    hand_over_gap = abs(worst["late_hand_over_pct"] - best["late_hand_over_pct"])
+    leg_ratio = worst["avg_carrier_leg_days"] / best["avg_carrier_leg_days"] if best["avg_carrier_leg_days"] else 1.0
+    if hand_over_gap < 2 and leg_ratio > 1.15:
+        return (
+            f"Sellers hand over late about equally often for {worst['group']} and {best['group']}, but the carrier leg "
+            f"to {worst['group']} is longer, so the gap sits in transit."
         )
-        findings.append(Finding(claim=f"By {call.result['group_by']}: {listed}.", evidence=[call.evidence_id]))
-    return Draft(summary=f"{claim}.", findings=findings)
+    return f"The difference between {worst['group']} and {best['group']} is not confined to one delivery stage."
 
 
 def _definition_draft(calls: Sequence[ToolCall]) -> Draft | None:
@@ -644,6 +662,4 @@ def template_draft(intent: str, entities: Entities, calls: Sequence[ToolCall]) -
         return _kpi_draft(entities, calls)
     if intent == "comparison":
         return _comparison_draft(entities, calls)
-    if entities.target is None or entities.baseline is None:
-        return None
     return _root_cause_draft(entities, calls)
