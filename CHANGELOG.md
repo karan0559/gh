@@ -4,6 +4,19 @@ All notable changes. Dates are 2026.
 
 ## [Unreleased]
 
+### Changed (21 Nov): real data, on branch `real-data`
+Incedo asked for a real dataset and a genuine business problem, so the agent moved from synthetic NovaRetail data
+to the Olist Brazilian E-Commerce Public Dataset ([ADR 0007](docs/adr/0007-real-data.md),
+[MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md)).
+- **Data:** a from-scratch loader that keeps every row and flags problems (16 decisions in `docs/DATA_DECISIONS.md`); a generated profile; four hypotheses tested with SQL before any feature was chosen (`docs/HYPOTHESES.md`, `docs/FINDINGS.md`).
+- **Tools:** 12 delivery metrics defined once; `explain_rate_change` (mix and rate effects that must sum to the total) and `check_delivery_stage` (seller hand-over against transit) replace `decompose_change` and `check_evidence`. Review text and customer location fields are blocked.
+- **Agent:** states, seller IDs, half-years and the data window in the regex pre-pass; a new fixed plan and templates; new prompts and glossary. Code adds the playbook's opening steps to LLM plans, and the rules decide when the model's intent cannot run.
+- **Verifier:** seller IDs, month labels and star bands are not read as numbers. A figure written with decimals and two or more significant digits passes when it is correctly rounded (`-0.31` for -0.312); a coarser `-0.3` still fails.
+- **Evaluation:** 30 new cases with expected values frozen from independent SQL over the raw tables before any run (`python -m eval.freeze`). Finding cases are scored only after a person verifies them. NovaRetail results and the LLM cache are archived in `eval/archive/`; the M4 acceptance check, built on the planted story, is retired.
+- **Tests and CI:** tests run on a small synthetic dataset in the Olist format, so CI needs no real data; the Docker CI job builds from it. The image downloads the real data at build time with a Kaggle token.
+
+## [1.0.1] - 18 Nov
+
 ### Fixed (17 Nov, found by clicking through the live site)
 - No-LLM questions and approvals waited behind a slow LLM question, so the page looked stuck and approved emails were not sent for minutes. They now have their own workers, and a waiting LLM question says it is waiting.
 - A wrong API key was saved anyway, so every later action failed. The key is now checked before it is saved, a rejected key is asked for again, and the role comes from the server, not from another tab.

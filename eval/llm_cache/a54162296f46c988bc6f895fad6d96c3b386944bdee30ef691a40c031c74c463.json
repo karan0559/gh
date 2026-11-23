@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"\",\"done\":false,\"steps\":[{\"tool\":\"compute_metric\",\"args\":{\"metric\":\"freight_share\",\"period\":{\"start\":\"2018-01-01\",\"end\":\"2018-06-30\"}},\"why\":\"obtain the freight share for H1 2018\"}]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1601, "completion_tokens": 246}

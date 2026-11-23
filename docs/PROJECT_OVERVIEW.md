@@ -1,9 +1,27 @@
 # InsightPilot: project overview
 
-*Last updated 11 Nov 2026. This is the one-page story of the project: what it is, what has been built and proven, what was learned, and what comes next. For the detailed roadmap and acceptance criteria, see [`PLAN.md`](PLAN.md). For why the plan changed on 5 Nov, see [`AUDIT.md`](AUDIT.md). For setup and the full list of known limits, see the [`README`](../README.md).*
+*Last updated 21 Nov 2026. This is the one-page story of the project. Section 0 is the move to real data; sections 1 onwards describe the synthetic phase up to v1.0.0 (11 Nov) and remain as its history. For setup and known limits, see the [`README`](../README.md).*
 
 Statements about Incedo are labelled: **CONFIRMED** (stated by Incedo, as Karan quoted it), **INFERENCE**, or **RECOMMENDATION**.
 
+---
+
+## 0. 21 Nov: from planted answers to real data
+
+**CONFIRMED (Incedo, in a meeting reported by Karan on 21 Nov):** they care most about a real-life dataset and a genuine business problem, and about learning how production systems work. Deployment is good enough, and failing is fine if the learning is shown. This supersedes the "synthetic data only" line in the original brief (section 1).
+
+**What changed:**
+- **The data.** The agent now runs on the Olist Brazilian E-Commerce Public Dataset: about 99k real orders, CC BY-NC-SA 4.0.
+- **The problem was chosen from the data.** Four hypotheses were tested with SQL first, and only the supported ones shaped it: late deliveries go with low reviews, and lateness is uneven across states, sellers and delivery stages ([`FINDINGS.md`](FINDINGS.md)).
+- **What stayed the same.** The agent's architecture is unchanged; the tools, glossary, prompts and evaluation were rebuilt ([ADR 0007](adr/0007-real-data.md)).
+
+**What the evaluation now proves, and does not:**
+- Expected numbers are frozen from separate SQL before any run.
+- Nothing is planted.
+- Findings count only after a human checks them.
+- Answers say where and when, never why, because the data does not record causes.
+
+**What was learned:** the planted story's failure (5 Nov), a slow index, a too-strict verifier, and a bug found by the first real evaluation run are all in [`LEARNING_LOG.md`](LEARNING_LOG.md), with measured numbers.
 ---
 
 ## 1. What InsightPilot is

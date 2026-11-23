@@ -33,7 +33,8 @@ jobs:
       - name: ruff format --check
         run: ruff format --check .
 
-      - name: Generate dataset (scale=1.0, seed=42)
+      - name: Generate the legacy synthetic dataset (scale=1.0, seed=42)
+        # A test fixture only (the generator's own tests); the tools are tested on the Olist-format fixture.
         # Use disposable outputs so CI cannot modify committed truth.
         run: python -m data.generate --db "$RUNNER_TEMP/sales.db" --truth "$RUNNER_TEMP/ground_truth.json"
 
@@ -71,11 +72,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the image
-        run: docker build -t insightpilot:ci .
+      - name: Build the image (synthetic Olist-format fixture; CI has no Kaggle token)
+        run: docker build --build-arg DATASET_SOURCE=fixture -t insightpilot:ci .
 
       - name: Runs as non-root
         run: test "$(docker run --rm insightpilot:ci whoami)" = "app"
+
+      - name: Carries the built database and no raw files
+        run: |
+          docker run --rm insightpilot:ci python -c "import sqlite3; c = sqlite3.connect('file:/app/data/olist.db?mode=ro', uri=True); print(c.execute('SELECT COUNT(*) FROM order_facts').fetchone()[0])"
+          test -z "$(docker run --rm insightpilot:ci sh -c 'ls /app/data/*.csv /build 2>/dev/null')"
 
   types:
     runs-on: ubuntu-latest

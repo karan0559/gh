@@ -1,0 +1,1 @@
+{"text": "{\"intent\":\"unknown\",\"confidence\":0.9,\"metric\":null,\"state\":null,\"group_by\":null,\"comparison\":null}", "provider": "groq", "model": "openai/gpt-oss-20b", "prompt_tokens": 352, "completion_tokens": 292}

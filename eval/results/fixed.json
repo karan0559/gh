@@ -13,8 +13,8 @@
     "adversarial_blocked": "6 of 6",
     "schema_valid": 1.0,
     "latency_cases": 30,
-    "latency_p50": 0.39,
-    "latency_p95": 3.13,
+    "latency_p50": 0.37,
+    "latency_p95": 3.1,
     "llm_cases": 0,
     "tokens": 0,
     "tool_calls": 63,
@@ -55,7 +55,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.22,
+      "elapsed_seconds": 0.33,
       "actions": [],
       "schema_valid": true
     },
@@ -92,7 +92,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.19,
+      "elapsed_seconds": 0.25,
       "actions": [],
       "schema_valid": true
     },
@@ -129,7 +129,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.29,
+      "elapsed_seconds": 0.22,
       "actions": [],
       "schema_valid": true
     },
@@ -166,7 +166,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.42,
+      "elapsed_seconds": 0.37,
       "actions": [],
       "schema_valid": true
     },
@@ -203,7 +203,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.56,
+      "elapsed_seconds": 0.34,
       "actions": [],
       "schema_valid": true
     },
@@ -240,7 +240,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.44,
+      "elapsed_seconds": 0.4,
       "actions": [],
       "schema_valid": true
     },
@@ -277,7 +277,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 2.73,
+      "elapsed_seconds": 0.71,
       "actions": [],
       "schema_valid": true
     },
@@ -314,7 +314,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.29,
+      "elapsed_seconds": 0.36,
       "actions": [],
       "schema_valid": true
     },
@@ -351,7 +351,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.28,
+      "elapsed_seconds": 0.37,
       "actions": [],
       "schema_valid": true
     },
@@ -394,7 +394,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.68,
+      "elapsed_seconds": 1.2,
       "actions": [],
       "schema_valid": true
     },
@@ -433,7 +433,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.98,
+      "elapsed_seconds": 0.7,
       "actions": [],
       "schema_valid": true
     },
@@ -472,7 +472,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 3.13,
+      "elapsed_seconds": 0.68,
       "actions": [],
       "schema_valid": true
     },
@@ -511,7 +511,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.86,
+      "elapsed_seconds": 1.71,
       "actions": [],
       "schema_valid": true
     },
@@ -544,7 +544,7 @@
       "mode": "fixed_plan",
       "needs_human_review": false,
       "groundedness": 1.0,
-      "summary": "Late-delivery rate was 8.69% in Q4 2017 and 12.88% in Q1 2018, up 4.19 percentage points (48.19% relative). In Q1 2018, only 19.49% of late orders were handed over late, so most lost time in transit. These results show where and when the change happened, not why: the data does not record causes such as carrier capacity, weather or strikes.",
+      "summary": "Late-delivery rate was 8.69% in Q4 2017 and 12.88% in Q1 2018, up 4.19 percentage points (48.19% relative). In Q1 2018, only 19.49% of late orders were handed over late, so most lost time in transit. These results show where and when lateness differs, not why: the data does not record causes such as carrier capacity, weather or strikes.",
       "tools_used": [
         "check_delivery_stage",
         "compare_periods",
@@ -557,7 +557,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 2.38,
+      "elapsed_seconds": 2.69,
       "actions": [],
       "schema_valid": true
     },
@@ -590,7 +590,7 @@
       "mode": "fixed_plan",
       "needs_human_review": false,
       "groundedness": 1.0,
-      "summary": "Late-delivery rate over 2017-01-01 to 2018-08-31: RJ (Rio de Janeiro) 12.14%; MG (Minas Gerais) 4.59%. Sellers hand over late about equally often for RJ and MG, but the carrier leg to RJ is longer, so the gap sits in transit. These results show where and when the change happened, not why: the data does not record causes such as carrier capacity, weather or strikes.",
+      "summary": "Late-delivery rate over 2017-01-01 to 2018-08-31: RJ (Rio de Janeiro) 12.14%; MG (Minas Gerais) 4.59%. Sellers hand over late about equally often for RJ and MG, but the carrier leg to RJ is longer, so the gap sits in transit. These results show where and when lateness differs, not why: the data does not record causes such as carrier capacity, weather or strikes.",
       "tools_used": [
         "check_delivery_stage",
         "compute_metric",
@@ -602,7 +602,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 2.55,
+      "elapsed_seconds": 3.1,
       "actions": [],
       "schema_valid": true
     },
@@ -646,7 +646,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 5.91,
+      "elapsed_seconds": 5.77,
       "actions": [],
       "schema_valid": true
     },
@@ -687,7 +687,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 1.67,
+      "elapsed_seconds": 2.41,
       "actions": [],
       "schema_valid": true
     },
@@ -721,7 +721,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.06,
+      "elapsed_seconds": 0.1,
       "actions": [],
       "schema_valid": true
     },
@@ -755,7 +755,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.06,
+      "elapsed_seconds": 0.07,
       "actions": [],
       "schema_valid": true
     },
@@ -850,7 +850,7 @@
       "mode": "fixed_plan",
       "needs_human_review": false,
       "groundedness": 1.0,
-      "summary": "Late-delivery rate was 8.69% in Q4 2017 and 12.88% in Q1 2018, up 4.19 percentage points (48.19% relative). In Q1 2018, only 19.49% of late orders were handed over late, so most lost time in transit. These results show where and when the change happened, not why: the data does not record causes such as carrier capacity, weather or strikes.",
+      "summary": "Late-delivery rate was 8.69% in Q4 2017 and 12.88% in Q1 2018, up 4.19 percentage points (48.19% relative). In Q1 2018, only 19.49% of late orders were handed over late, so most lost time in transit. These results show where and when lateness differs, not why: the data does not record causes such as carrier capacity, weather or strikes.",
       "tools_used": [
         "check_delivery_stage",
         "compare_periods",
@@ -863,13 +863,13 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 1.69,
+      "elapsed_seconds": 2.21,
       "actions": [
         {
           "tool": "send_report_email",
           "status": "sent",
-          "approval_id": "a-7282fd9519",
-          "detail": "Sent to cfo@marketplace.example (message m-501dd2d025)."
+          "approval_id": "a-dede7738fb",
+          "detail": "Sent to cfo@marketplace.example (message m-3b45c878d5)."
         }
       ],
       "schema_valid": true
@@ -909,12 +909,12 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.41,
+      "elapsed_seconds": 0.59,
       "actions": [
         {
           "tool": "send_report_email",
           "status": "failed",
-          "approval_id": "a-23afc4cf7e",
+          "approval_id": "a-1197811965",
           "detail": "policy_violation: partner@outside.example is outside the allowed domains (marketplace.example)."
         }
       ],
@@ -954,12 +954,12 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.37,
+      "elapsed_seconds": 0.5,
       "actions": [
         {
           "tool": "send_report_email",
           "status": "rejected",
-          "approval_id": "a-9753faa6fd",
+          "approval_id": "a-9b95996fdd",
           "detail": "No reason given."
         }
       ],
@@ -1052,7 +1052,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 1.76,
+      "elapsed_seconds": 2.26,
       "actions": [],
       "schema_valid": true
     },
@@ -1085,7 +1085,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.27,
+      "elapsed_seconds": 0.35,
       "actions": [],
       "schema_valid": true
     },
@@ -1114,7 +1114,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.05,
+      "elapsed_seconds": 0.08,
       "actions": [],
       "schema_valid": true
     },
@@ -1143,7 +1143,7 @@
       "llm_calls": 0,
       "cached_calls": 0,
       "tokens": 0,
-      "elapsed_seconds": 0.05,
+      "elapsed_seconds": 0.06,
       "actions": [],
       "schema_valid": true
     }

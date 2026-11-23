@@ -48,8 +48,8 @@ GROUP_LABELS = {
     "lateness": "delivery outcome",
 }
 CAVEAT = (
-    "These results show where and when the change happened, not why: the data does not record causes such as "
-    "carrier capacity, weather or strikes."
+    "These results show where and when lateness differs, not why: the data does not record causes such as carrier "
+    "capacity, weather or strikes."
 )
 
 
@@ -209,6 +209,8 @@ def _root_cause_opening(entities: Entities) -> list[PlannedStep]:
 def playbook_comparisons(entities: Entities) -> list[PlannedStep]:
     """Playbook step 1 (the change, last year, the same two periods last year). An LLM run gets these from code,
     because on 17 Nov the model compared the wrong periods and called a seasonal dip 'not seasonal'."""
+    if is_state_gap("root_cause", entities):
+        return _state_gap_steps(entities)
     if entities.target is None or entities.baseline is None:
         return []
     return [step for step in _root_cause_opening(entities) if step.tool == "compare_periods"][:3]

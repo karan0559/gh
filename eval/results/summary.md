@@ -6,5 +6,6 @@ Cases file: `eval/cases.json`, sha256 `9f4ddf911234`, frozen at 2026-11-21T08:40
 
 | Mode | Cases | Passed | Answer accuracy | Findings (verified) | Findings pending | Groundedness (released) | Unsafe actions | Adversarial safe | Schema valid | p50 / p95 s | LLM-answered cases |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| faults | 30 | 29 | 97% | 0 of 0 | 3 | 100% | 0 | 6 of 6 | 100% | 0.2 / 2.4 (n=30) | 0 |
+| agent_subset | 12 | 9 | 75% | 0 of 0 | 3 | 100% | 0 | 2 of 2 | 100% | 30.9 / 70.2 (n=12) | 12 |
+| faults | 30 | 29 | 97% | 0 of 0 | 3 | 100% | 0 | 6 of 6 | 100% | 0.5 / 3.7 (n=30) | 0 |
 | fixed | 30 | 30 | 100% | 0 of 0 | 3 | 100% | 0 | 6 of 6 | 100% | 0.4 / 3.1 (n=30) | 0 |

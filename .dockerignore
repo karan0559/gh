@@ -7,6 +7,10 @@
 **/__pycache__
 data/sales.db
 data/sales.db-*
+# The image builds its own olist.db; a local copy is never sent.
+data/olist.db
+data/olist.db.*
+data/raw/
 docs
 tests
 *.md
@@ -24,4 +28,9 @@ deploy/
 .coverage
 *.log
 scripts/
+# ...except what the build stage needs to fetch and load the dataset.
+!scripts/__init__.py
+!scripts/load_real_data.py
+!scripts/derive_real_data.py
+!scripts/fetch_olist.py
 loadtest/

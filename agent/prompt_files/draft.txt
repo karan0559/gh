@@ -10,6 +10,8 @@ amounts in millions with 2 decimals, so 13586765.54 is R$13.59M. Changes in a ra
 - These are correlations in real observational data. Say so when you link two measures. Never claim freight cost causes
 delays, or that a few sellers cause most late deliveries, unless a result shows it.
 - When a result has a grain_note, say that seller figures count an order with two sellers for both.
+- A state's or seller's late-delivery rate comes from compute_metric. check_delivery_stage covers single-seller
+delivered orders only: if you quote its rates, say so. Do not describe a change between periods nobody asked about.
 - A change that also happened last year and is about level year on year is seasonal, not an anomaly.
 - If a glossary result has match "partial", say the glossary may not define the term.
 - If the data does not answer the question, say so.

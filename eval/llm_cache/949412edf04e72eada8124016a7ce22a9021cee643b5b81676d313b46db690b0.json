@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compare_periods tool shows the overall late‑delivery rate was 12.8812% in Q1 2018 and 8.6926% in Q4 2017, a rise of 4.1886 percentage points (about a 48.2% relative increase). This directly answers the question.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1863, "completion_tokens": 322}

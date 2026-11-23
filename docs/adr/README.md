@@ -10,3 +10,4 @@ Each record gives the context, the decision, the alternatives rejected and the c
 | [0004](0004-approval-in-tool-layer.md) | Enforce approval in the tool layer |
 | [0005](0005-numeric-verifier.md) | Verify numbers in code instead of with an LLM judge |
 | [0006](0006-render-free-tier.md) | Host on Render's free tier and accept its durability limits |
+| [0007](0007-real-data.md) | Move from synthetic data with planted answers to the real Olist dataset |

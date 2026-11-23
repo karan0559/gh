@@ -13,8 +13,15 @@ services:
     healthCheckPath: /health
     autoDeployTrigger: "off"
     envVars:
-      # Set this one yourself in the dashboard. It is a secret and is never stored in the repo.
+      # Set these yourself in the dashboard. They are secrets and are never stored in the repo.
       - key: GROQ_API_KEY
+        sync: false
+      # The Docker build downloads the Olist dataset with these (Kaggle > Settings > API > Create New Token).
+      # Render passes service environment variables to docker build as build args; the token stays in the build
+      # stage, which is not part of the shipped image.
+      - key: KAGGLE_USERNAME
+        sync: false
+      - key: KAGGLE_KEY
         sync: false
       - key: GROQ_MODEL_MAIN
         value: openai/gpt-oss-120b
