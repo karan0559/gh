@@ -34,3 +34,5 @@ scripts/
 !scripts/derive_real_data.py
 !scripts/fetch_olist.py
 loadtest/
+# Render copies secret files into the build context root; secret mounts still work for ignored files.
+kaggle.json

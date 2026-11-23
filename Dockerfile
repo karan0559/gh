@@ -1,10 +1,10 @@
 # InsightPilot: one container serving the API, the web page and the mock services.
 # The build stage gets the Olist CSV files and builds data/olist.db; only that database reaches the runtime image.
-#   Real data, on Render or locally:  set KAGGLE_USERNAME and KAGGLE_KEY as build args (Render passes service
-#                                     environment variables to docker build), or have the 9 files in ./dataset.
-#   CI or a quick test:               docker build --build-arg DATASET_SOURCE=fixture .  (synthetic, no token)
-# The token is used only in the build stage, which is not shipped. To update the base image: docker pull
-# python:3.12-slim, then copy its digest here.
+#   Real data on Render:   add a Secret File named kaggle.json (Kaggle > Settings > API > Create New Token) to the
+#                          service. It is mounted as a build secret for one RUN step and never stored in a layer.
+#   Real data locally:     have the 9 files in ./dataset, or pass --secret id=kaggle_json,src=<path to kaggle.json>.
+#   CI or a quick test:    docker build --build-arg DATASET_SOURCE=fixture .  (synthetic, no token)
+# To update the base image: docker pull python:3.12-slim, then copy its digest here.
 ARG PYTHON_IMAGE=python:3.12.16-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
 # Build stage: install dependencies into a virtual environment, then fetch and load the dataset.
@@ -28,12 +28,14 @@ COPY scripts/__init__.py scripts/load_real_data.py scripts/derive_real_data.py s
 COPY requirements.txt dataset* raw/
 
 ARG DATASET_SOURCE=kaggle
-ARG KAGGLE_USERNAME
-ARG KAGGLE_KEY
-RUN if [ "$DATASET_SOURCE" = "fixture" ]; then \
+# The Kaggle token is a build secret, never a build arg: Render mounts a secret file named kaggle.json here (its
+# secret ID is kaggle_json), and it is never written to a layer. Locally:
+#   docker build --secret id=kaggle_json,src=%USERPROFILE%\.kaggle\kaggle.json .
+RUN --mount=type=secret,id=kaggle_json,dst=/run/secrets/kaggle.json \
+    if [ "$DATASET_SOURCE" = "fixture" ]; then \
         /opt/venv/bin/python scripts/fetch_olist.py --out raw --fixture; \
     else \
-        KAGGLE_USERNAME="$KAGGLE_USERNAME" KAGGLE_KEY="$KAGGLE_KEY" /opt/venv/bin/python scripts/fetch_olist.py --out raw; \
+        KAGGLE_CONFIG=/run/secrets/kaggle.json /opt/venv/bin/python scripts/fetch_olist.py --out raw; \
     fi \
     && /opt/venv/bin/python scripts/load_real_data.py --raw raw --db data/olist.db \
     && rm -rf raw

@@ -3,8 +3,9 @@
     python scripts/fetch_olist.py --out dataset              # download from Kaggle (needs a token, see below)
     python scripts/fetch_olist.py --out dataset --fixture    # write the small synthetic test fixture instead
 
-The download uses Kaggle's public API with HTTP basic auth: KAGGLE_USERNAME and KAGGLE_KEY in the environment, or the
-file named by KAGGLE_CONFIG (default ~/.kaggle/kaggle.json). The token is read only here and never written anywhere.
+The download uses Kaggle's public API. The token comes from KAGGLE_USERNAME and KAGGLE_KEY, KAGGLE_API_TOKEN, or the
+file named by KAGGLE_CONFIG (default ~/.kaggle/kaggle.json; in the Docker build, the mounted secret file). The token
+is read only here and never written anywhere.
 The raw files are never committed (.gitignore) and never copied into the runtime image (see Dockerfile).
 """
 
@@ -31,20 +32,41 @@ EXPECTED_FILES = frozenset(table.file for table in TABLES)
 MAX_DOWNLOAD_BYTES = 200_000_000  # the zip is about 45 MB; refuse anything far larger
 
 
-def credentials() -> tuple[str, str] | None:
+def auth_header(text: str) -> str:
+    """The Authorization header from the contents of a kaggle.json secret.
+
+    The classic file is {"username": ..., "key": ...}, sent as HTTP basic auth. A single API token (a bare string, or
+    {"token": ...}) is sent as a bearer token. Untested against Kaggle without a real token: see the README.
+    """
+    text = text.strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = text
+    if isinstance(data, dict) and data.get("username") and data.get("key"):
+        pair = base64.b64encode(f"{data['username']}:{data['key']}".encode()).decode()
+        return f"Basic {pair}"
+    token = data.get("token") if isinstance(data, dict) else data
+    if not isinstance(token, str) or not token:
+        raise ValueError("kaggle.json holds neither a username and key nor a token.")
+    return f"Bearer {token}"
+
+
+def credentials() -> str | None:
+    """The Authorization header, from KAGGLE_USERNAME and KAGGLE_KEY, KAGGLE_API_TOKEN, or a kaggle.json file."""
     username, key = os.environ.get("KAGGLE_USERNAME"), os.environ.get("KAGGLE_KEY")
     if username and key:
-        return username, key
+        return auth_header(json.dumps({"username": username, "key": key}))
+    if os.environ.get("KAGGLE_API_TOKEN"):
+        return auth_header(os.environ["KAGGLE_API_TOKEN"])
     config = Path(os.environ.get("KAGGLE_CONFIG", Path.home() / ".kaggle" / "kaggle.json"))
-    if config.is_file():
-        data = json.loads(config.read_text(encoding="utf-8"))
-        return data["username"], data["key"]
+    if config.is_file() and config.stat().st_size:
+        return auth_header(config.read_text(encoding="utf-8"))
     return None
 
 
-def download(username: str, key: str) -> bytes:
-    token = base64.b64encode(f"{username}:{key}".encode()).decode()
-    request = urllib.request.Request(DOWNLOAD_URL, headers={"Authorization": f"Basic {token}"})
+def download(authorization: str) -> bytes:
+    request = urllib.request.Request(DOWNLOAD_URL, headers={"Authorization": authorization})
     with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310  (fixed https URL)
         body = response.read(MAX_DOWNLOAD_BYTES + 1)
     if len(body) > MAX_DOWNLOAD_BYTES:
@@ -84,13 +106,13 @@ def main(argv: list[str] | None = None) -> int:
     found = credentials()
     if found is None:
         print(
-            "No Kaggle token. Set KAGGLE_USERNAME and KAGGLE_KEY, or put kaggle.json in ~/.kaggle, or download the "
-            "dataset by hand from https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce into "
-            f"{args.out}.",
+            "No Kaggle token. On Render, add a Secret File named kaggle.json to the service (Environment > Secret "
+            "Files). Locally, put kaggle.json in ~/.kaggle, set KAGGLE_USERNAME and KAGGLE_KEY, or download the "
+            f"dataset by hand from https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce into {args.out}.",
             file=sys.stderr,
         )
         return 2
-    names = extract(download(*found), args.out)
+    names = extract(download(found), args.out)
     print(f"downloaded and extracted {len(names)} files to {args.out}")
     return 0
 

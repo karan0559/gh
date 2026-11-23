@@ -77,7 +77,7 @@ The LLM never computes a number. If it fails at any step, the run continues on a
 python -m venv .venv
 # Windows:   .venv\Scripts\activate        macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt -r requirements.txt
-# Put the 9 Olist CSVs in dataset/ (Kaggle link above), or set KAGGLE_USERNAME and KAGGLE_KEY and run:
+# Put the 9 Olist CSVs in dataset/ (Kaggle link above), or put kaggle.json in ~/.kaggle and run:
 #   python scripts/fetch_olist.py
 python scripts/load_real_data.py      # writes data/olist.db (~2 min, 196.5 MB)
 python -m pytest -q                   # expect 767 passed; tests use a synthetic fixture, no real data needed
@@ -86,10 +86,10 @@ python -m api                         # then open http://127.0.0.1:8000
 
 - **LLM:** copy `.env.example` to `.env` and add a free Groq key. Without it, everything works on the fixed plan.
 - **Docker:** `docker compose up --build` (uses `dataset/`), then open http://127.0.0.1:8000.
-- **Render:** `render.yaml` uses the free plan. The image downloads the data while building, so set `KAGGLE_USERNAME` and `KAGGLE_KEY` in the dashboard, with `GROQ_API_KEY`. Render generates the analyst and approver keys.
+- **Render:** `render.yaml` uses the free plan. The image downloads the data while building, so the service needs a Secret File named `kaggle.json` (**Dashboard → insightpilot → Environment → Secret Files**; the file Kaggle gives you under Settings → API → Create New Token), alongside `GROQ_API_KEY`. The build reads it as a build secret (`RUN --mount=type=secret`), never a build argument, so it is not stored in any layer. Render generates the analyst and approver keys.
 - **Terminal:** `python -m agent.run --no-llm "Why did the late-delivery rate rise in Q1 2018?"`.
 
-The web app, roles, approvals, request IDs, `/health`, `/ready`, rate limits and operations work as before: see [`docs/RUNBOOK.md`](docs/RUNBOOK.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/adr/`](docs/adr/). The full guide is [`docs/GUIDE.md`](docs/GUIDE.md); the demo script is [`docs/DEMO.md`](docs/DEMO.md).
+The web app, roles, approvals, request IDs, `/health`, `/ready`, rate limits and operations work as before: see [`docs/RUNBOOK.md`](docs/RUNBOOK.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/adr/`](docs/adr/). The full guide is [`docs/GUIDE.md`](docs/GUIDE.md); the demo script is [`docs/DEMO.md`](docs/DEMO.md); everything done so far is in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ## Evaluation
 
@@ -125,7 +125,7 @@ Tool accuracy: every governed metric agrees with the independent reference SQL (
 - **The verifier proves a number exists, not that the sentence frames it right.** In the first real-LLM run (21 Nov) the model quoted a subpopulation's rate as a state's rate, with every number grounded (rc-02). In the second, it described "the rise in RJ's rate", a change nobody asked about, and claimed for rc-04 that "the hand-over stage is the main contributor", a sentence with no number to check. An LLM judge for claims would help; it is not built.
 - **Correct rounding is accepted.** A figure with decimals and two or more significant digits passes when it is correctly rounded (-0.31 for -0.312); a coarser -0.3 still fails. Mutation tests still catch every altered number.
 - **The data licence is non-commercial.** It suits a learning project; the same data could not serve a paying client.
-- **Render needs a Kaggle token at build time.** The token stays in the build stage, which is not shipped. The image build is tested in CI with the synthetic fixture, not with the real download.
+- **Render needs a Kaggle token at build time,** as the secret file `kaggle.json`. Variables added to `render.yaml` with `sync: false` after the Blueprint was created are ignored by Render, so the file must be added by hand. The first Render build failed on 23 Nov for that reason. The image build is tested in CI with the synthetic fixture; the real download has not yet succeeded on Render.
 - **Single process, free tier.** LLM runs go one at a time (about a minute for a root cause, because of 8,000 tokens a minute). No-LLM runs and approvals use separate workers. Free-tier storage is not durable.
 - **The legacy synthetic generator remains as a test fixture only** (`data/generate.py`). Its planted story is no longer a product claim; the synthetic-phase results are archived in `eval/archive/`.
 
