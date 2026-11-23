@@ -108,6 +108,31 @@ You approved it on 21 Nov. It covered the new metrics, which tools to keep and w
 
 ---
 
+## Part 3: the web page redesign (24 Nov)
+
+Karan asked for the page to look like a professional internal operations tool. The work changed the frontend only;
+the APIs, agent, tools, verifier and approval logic are untouched.
+
+**How it was done:**
+- **Phase 0:** an audit with 39 screenshots of the old page at 1440 and 390px.
+- **Phase 1:** the brief, [`UI_BRIEF.md`](UI_BRIEF.md).
+- **Phase 2:** a rewrite of the three files in `ui/`.
+- **Phase 3:** checks, with these measured results:
+  - 0 axe violations across 37 screens. The first run found 4 rule violations, all fixed.
+  - No horizontal page scroll at 390px.
+  - No console errors.
+  - A Playwright smoke test that asks, opens the evidence, approves and reads the audit log.
+
+**What changed for the user:**
+- Evidence opens under each claim, with its table and SQL.
+- The verification status is stated in plain language.
+- Approval asks for confirmation and shows who decided and when.
+- Every error state has a message and a way to retry.
+
+Screenshots: `docs/screenshots/redesign/`.
+
+---
+
 ## What is left
 
 | Item | Who | Why it matters |

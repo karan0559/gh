@@ -3,161 +3,137 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>InsightPilot</title>
-  <meta name="description" content="Agentic delivery-operations analytics on real marketplace data, with verified numbers and visible reasoning.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M9 21l5-6 4 3 5-8' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <title>InsightPilot · Delivery operations</title>
+  <meta name="description" content="Delivery-operations analysis on the Olist marketplace data, with every number checked against the query that produced it.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231f5aa6'/%3E%3Cpath d='M3 11l3-3 2 2 5-5' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"></rect><path d="M9 21l5-6 4 3 5-8"></path></svg>
-      <div>
-        <div class="brand-name">InsightPilot</div>
-        <div class="brand-sub">Delivery-operations analyst on real Olist data</div>
-      </div>
+      <span class="brand-name">InsightPilot</span>
+      <span class="brand-sub">Delivery operations · Olist marketplace data</span>
     </div>
     <div class="topbar-right">
-      <span id="provider" class="pill pill-muted" title="LLM provider">Connecting…</span>
-      <div class="segmented" role="group" aria-label="Signed in as">
-        <button type="button" data-role="analyst" class="seg active">Analyst</button>
-        <button type="button" data-role="approver" class="seg">Approver</button>
+      <span id="service-status" class="status" data-state="unknown" role="status">
+        <span class="status-dot" aria-hidden="true"></span><span class="status-text" id="service-text">Connecting</span>
+      </span>
+      <div class="segmented" role="group" aria-label="Act as">
+        <button type="button" data-role="analyst" aria-pressed="true">Analyst</button>
+        <button type="button" data-role="approver" aria-pressed="false">Approver</button>
       </div>
-      <label class="toggle" title="Turn off to use the fixed plan with no LLM">
-        <input type="checkbox" id="use-llm" checked>
-        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-        <span>Use LLM</span>
+      <label class="switch" title="Off: answer with the fixed plan, no LLM calls">
+        <input type="checkbox" id="use-llm" checked> Use LLM
       </label>
-      <button id="theme" class="icon-button" type="button" aria-label="Switch light or dark theme">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"></path></svg>
-      </button>
+      <button id="theme" class="btn" type="button" aria-pressed="false">Dark</button>
     </div>
   </header>
 
   <div class="layout">
-    <aside class="sidebar" aria-label="Example questions and history">
-      <nav class="views" aria-label="Views">
-        <button type="button" class="view-link active" data-view="ask">Ask</button>
-        <button type="button" class="view-link" data-view="approvals">Approvals <span id="pending-count" class="count" hidden>0</span></button>
-        <button type="button" class="view-link" data-view="audit">Audit log</button>
-      </nav>
-      <section>
-        <h2 class="side-title">Try a question</h2>
-        <div id="examples" class="examples"></div>
-      </section>
-      <section>
-        <h2 class="side-title">This session</h2>
-        <ol id="history" class="history"><li class="history-empty">Your questions will appear here.</li></ol>
-      </section>
-      <p id="data-range" class="side-note"></p>
-    </aside>
-
-    <main class="main">
-      <div id="view-ask">
-      <form id="ask-form" class="ask" autocomplete="off">
-        <label for="question" class="visually-hidden">Your question</label>
-        <textarea id="question" rows="1" maxlength="500" placeholder="Ask about deliveries, reviews, sellers or policies, e.g. Why did the late-delivery rate rise in Q1 2018?"></textarea>
-        <button id="ask-button" class="button-primary" type="submit">
-          <span class="button-label">Ask</span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
-        </button>
-      </form>
-
-      <section id="welcome" class="welcome">
-        <h1>Ask a business question. Get an answer you can check.</h1>
-        <p class="lede">InsightPilot plans an analysis, runs governed tools on real marketplace delivery data (Olist, Brazil), and shows its reasoning step by step. Every number in an answer links to the tool result it came from.</p>
-        <div class="features">
-          <div class="feature">
-            <div class="feature-icon">R$</div>
-            <h3>Numbers are verified</h3>
-            <p>The LLM never calculates. Each figure is checked against the tool output it cites before the answer is released.</p>
-          </div>
-          <div class="feature">
-            <div class="feature-icon">⟳</div>
-            <h3>Reasoning is visible</h3>
-            <p>Watch the agent plan, run tools, read the results and decide what to check next.</p>
-          </div>
-          <div class="feature">
-            <div class="feature-icon">⛨</div>
-            <h3>Safe by design</h3>
-            <p>Read-only data, blocked PII, guarded SQL, and a fallback plan if the LLM fails.</p>
-          </div>
-        </div>
-      </section>
-
-      <section id="run" class="run" hidden>
-        <div class="question-echo">
-          <span class="question-label">Question</span>
-          <p id="run-question"></p>
-        </div>
-
-        <div id="progress" class="progress card" hidden>
-          <div class="progress-head">
-            <div class="spinner" aria-hidden="true"></div>
-            <div>
-              <div class="progress-title">The agent is working</div>
-              <div id="progress-sub" class="progress-sub">Starting…</div>
-            </div>
-            <div id="elapsed" class="elapsed">0 s</div>
-          </div>
-          <ol id="stepper" class="stepper"></ol>
-          <p class="progress-note">On the free LLM tier, a root-cause question takes about a minute, because the agent waits out a token-per-minute limit.</p>
-        </div>
-
-        <div id="error" class="card error-card" hidden></div>
-
-        <article id="answer" class="card answer" hidden>
-          <div id="badges" class="badges"></div>
-          <p id="summary" class="summary"></p>
-          <div id="clarify" class="callout" hidden></div>
-          <div id="assumptions" class="assumptions" hidden></div>
-          <div id="actions"></div>
-          <dl id="stats" class="stats"></dl>
-        </article>
-
-        <nav id="tabs" class="tabs" role="tablist" hidden>
-          <button role="tab" data-tab="findings" class="tab active" type="button">Findings</button>
-          <button role="tab" data-tab="trace" class="tab" type="button">Reasoning trace</button>
-          <button role="tab" data-tab="tools" class="tab" type="button">Tool calls</button>
-        </nav>
-        <section id="tab-findings" class="tab-panel"></section>
-        <section id="tab-trace" class="tab-panel" hidden></section>
-        <section id="tab-tools" class="tab-panel" hidden></section>
-      </section>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-inner">
+      <div class="nav-views">
+        <button type="button" class="nav-link" data-view="ask" aria-current="page">Ask</button>
+        <button type="button" class="nav-link" data-view="approvals">Approvals <span id="pending-count" class="count" hidden>0</span></button>
+        <button type="button" class="nav-link" data-view="audit">Audit log</button>
       </div>
-      <section id="view-approvals" class="side-view" hidden>
-        <div class="view-head">
-          <h1>Approvals</h1>
-          <p class="lede">High-risk actions wait here for a human. Only the approver key can decide, never on its own request, and each decision is recorded in the audit log.</p>
-        </div>
-        <div id="approval-list" class="stack"></div>
-        <h2 class="side-heading">Sent emails <span class="muted">(mock mail service outbox)</span></h2>
-        <div id="outbox" class="stack"></div>
+      <section class="nav-section" aria-labelledby="recent-title">
+        <h2 id="recent-title">Recent questions</h2>
+        <ol id="history" class="recent"><li class="muted">None yet in this session.</li></ol>
+      </section>
+      <p id="data-range" class="scope"></p>
+      </div>
+    </nav>
+
+    <main class="main" id="main">
+      <div id="view-ask" class="view">
+        <form id="ask-form" class="ask" autocomplete="off">
+          <div class="field grow">
+            <label for="question" class="label">Question</label>
+            <textarea id="question" class="input" rows="1" maxlength="500" aria-describedby="question-hint"></textarea>
+          </div>
+          <button id="ask-button" class="btn btn-primary" type="submit">Ask</button>
+        </form>
+        <p id="question-hint" class="hint">Ask about late deliveries, review scores, cancellations, sellers or states. Press Enter to ask, Shift+Enter for a new line.</p>
+
+        <section id="welcome" class="view" aria-labelledby="welcome-title">
+          <h1 id="welcome-title">Example questions</h1>
+          <p class="intro">Each answer lists the queries it ran. Every number is checked against the query result it came from before the answer is shown, and anything that would leave the system, such as an email, waits for an approver.</p>
+          <div id="examples" class="examples"></div>
+        </section>
+
+        <section id="run" class="view" hidden aria-labelledby="run-question">
+          <div class="run-head">
+            <span class="label">Question</span>
+            <h1 id="run-question"></h1>
+            <div id="run-meta" class="run-meta"></div>
+          </div>
+
+          <div id="live" class="visually-hidden" aria-live="polite"></div>
+
+          <section id="progress" class="section" hidden aria-labelledby="progress-title">
+            <h2 id="progress-title">Working on it</h2>
+            <p id="progress-sub" class="muted"></p>
+            <ol id="stepper" class="steps"></ol>
+            <div class="progress-foot"><span id="progress-note"></span><span id="elapsed" class="num">0 s</span></div>
+          </section>
+
+          <div id="error" hidden></div>
+
+          <section id="answer" class="view" hidden aria-label="Answer">
+            <div id="banners" class="view"></div>
+            <p id="summary" class="summary"></p>
+            <div id="assumptions" class="assumptions" hidden></div>
+            <div id="actions" class="view"></div>
+          </section>
+
+          <div id="tabs" class="tablist" role="tablist" aria-label="Answer details" hidden>
+            <button role="tab" id="tab-btn-findings" aria-controls="tab-findings" aria-selected="true" data-tab="findings" class="tab" type="button">Findings</button>
+            <button role="tab" id="tab-btn-trace" aria-controls="tab-trace" aria-selected="false" data-tab="trace" class="tab" type="button" tabindex="-1">Steps</button>
+            <button role="tab" id="tab-btn-tools" aria-controls="tab-tools" aria-selected="false" data-tab="tools" class="tab" type="button" tabindex="-1">Queries</button>
+          </div>
+          <section id="tab-findings" role="tabpanel" aria-labelledby="tab-btn-findings" class="section" tabindex="0" hidden></section>
+          <section id="tab-trace" role="tabpanel" aria-labelledby="tab-btn-trace" class="section" tabindex="0" hidden></section>
+          <section id="tab-tools" role="tabpanel" aria-labelledby="tab-btn-tools" class="section" tabindex="0" hidden></section>
+        </section>
+
+        <section class="mobile-only nav-section" aria-labelledby="recent-title-mobile">
+          <h2 id="recent-title-mobile" class="label">Recent questions</h2>
+          <ol id="history-mobile" class="recent"></ol>
+        </section>
+      </div>
+
+      <section id="view-approvals" class="view" hidden aria-labelledby="approvals-title">
+        <h1 id="approvals-title">Approvals</h1>
+        <p class="intro">Actions that would leave the system wait here. Only an approver can decide, never on their own request, and every decision is written to the audit log.</p>
+        <div id="approval-list" class="view"></div>
+        <h2>Sent emails <span class="muted">(mock mail service)</span></h2>
+        <div id="outbox" class="view"></div>
       </section>
 
-      <section id="view-audit" class="side-view" hidden>
-        <div class="view-head">
-          <h1>Audit log</h1>
-          <p class="lede">Every request, approval decision and send, newest first. Visible to the approver.</p>
-        </div>
+      <section id="view-audit" class="view" hidden aria-labelledby="audit-title">
+        <h1 id="audit-title">Audit log</h1>
+        <p class="intro">Every request, approval decision and send, newest first. Visible to approvers.</p>
         <div id="audit-list"></div>
       </section>
     </main>
   </div>
 
-  <div id="scrim" class="scrim" hidden></div>
-  <aside id="drawer" class="drawer" aria-label="Evidence detail" hidden>
-    <div class="drawer-head">
-      <div>
-        <div class="drawer-kicker">Evidence</div>
-        <h2 id="drawer-title"></h2>
+  <dialog id="key-dialog" aria-labelledby="key-title">
+    <form id="key-form" method="dialog">
+      <h2 id="key-title">API key needed</h2>
+      <p id="key-message" class="muted">Enter your InsightPilot API key (analyst or approver).</p>
+      <div class="field">
+        <label for="key-input" class="label">API key</label>
+        <input id="key-input" class="input" type="password" autocomplete="off" required>
       </div>
-      <button id="drawer-close" class="icon-button" type="button" aria-label="Close">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
-      </button>
-    </div>
-    <div id="drawer-body" class="drawer-body"></div>
-  </aside>
+      <p id="key-error" class="field-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="key-cancel" class="btn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Continue</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/static/app.js" defer></script>
 </body>

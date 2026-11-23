@@ -85,18 +85,18 @@ python -m api                         # then open http://127.0.0.1:8000
 
 | What you see | What it means |
 |---|---|
-| **Top bar: model name in green** | An LLM key is configured. "Fixed plan (no LLM key)" means none is. |
+| **Top bar: Connected · model name** | The server is up and an LLM key is configured; "fixed plan only" means none is. "Server unreachable" in red means the page cannot reach the API; it checks again every 10 seconds. |
 | **Use LLM** switch | Off forces the fixed plan: no tokens, a few seconds. On uses the real LLM: about a minute for a root-cause question on the free tier. |
 | **Analyst / Approver** | Analysts ask; approvers decide on emails, never on their own request. |
-| **Try a question** | Example questions that cover every kind of answer. |
-| **Step tracker** | Understand, look up knowledge, plan, run tools, reflect, draft, verify, answer. |
-| **Badges** | Answered, Needs clarification, No data (the data cannot answer, so it says so), blocked (looked like an attack; nothing ran). Real LLM or Fixed plan. **All numbers verified**, or **Needs human review** when verification failed twice. |
+| **Example questions** | Shown before the first question; they cover every kind of answer. |
+| **Working on it** | A step list: each step says Waiting, Running, Done, Failed or Retried, with each query as a sub-row. |
+| **Status banner** | **Verified** (with the number of checks), **Held for human review** (verification failed twice; it lists what did not match), **One more detail needed**, **No data** (the data cannot answer, so it says so) or **Blocked** (looked like an attack; nothing ran). Extra notes appear when the LLM was unavailable or a query failed. The line under the question says whether the LLM or the fixed plan answered. |
 | **Assumptions** | What the agent assumed, such as "No period was named, so this covers the whole analysis window." |
-| **Findings** | Each claim, with its evidence chip. Click a chip to see the exact tool result and the SQL that ran. |
-| **Reasoning trace** | Every step, labelled LLM or code. |
-| **Waiting for approval** | An email is proposed, not sent. |
+| **Findings** | Each claim, with its evidence named in plain words, such as "Late-delivery rate · Q4 2017 vs Q1 2018". Click it to open, under the claim, the result table with units, the SQL and its parameter values. |
+| **Steps** and **Queries** tabs | Every step, labelled LLM or Code; and every query as a table row with status and time. |
+| **Waiting for approval** | An email is proposed, not sent. The card says what will happen and to whom; Approve asks for confirmation, and is disabled while the policy refuses the recipients until they are edited. |
 | **Approvals, Sent emails, Audit log** | The approver's queue; the mock mail service's outbox; every request and decision, with who and when. |
-| **Footer line** | The data source, the analysis window and the licence attribution. |
+| **Bottom of the left column** | The data source, the analysis window and the licence attribution. |
 
 ---
 

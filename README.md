@@ -69,7 +69,7 @@ The LLM never computes a number. If it fails at any step, the run continues on a
 
 | Evidence behind a claim | Approval queue |
 |---|---|
-| ![The evidence drawer shows the tool, its arguments and the rows](docs/screenshots/evidence.png) | ![A proposed email waits for the approver](docs/screenshots/approvals.png) |
+| ![Evidence opens under the claim: the result table, the SQL and its parameters](docs/screenshots/evidence.png) | ![A proposed email waits for the approver](docs/screenshots/approvals.png) |
 
 ## Run it
 

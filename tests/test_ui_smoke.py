@@ -1,0 +1,144 @@
+"""Browser smoke test of the web page: ask, watch the steps, read the answer and its evidence, approve, see the audit.
+
+It drives the installed Chrome through Playwright against a real server on the fixture data (no LLM, no network
+beyond localhost). It is skipped when Playwright or Chrome is not available, so the rest of the suite never needs a
+browser. It also runs axe-core on the answer and the approvals screens and fails on any WCAG A or AA violation.
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from api.app import DEMO_KEYS, Settings, create_app
+
+playwright_sync = pytest.importorskip("playwright.sync_api")
+uvicorn = pytest.importorskip("uvicorn")
+
+SHARE = "Email the Q1 2018 late-delivery report to cfo@marketplace.example"
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture()
+def base_url(tmp_path: Path, olist_db_path: Path) -> Iterator[str]:
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    settings = Settings(
+        db_path=olist_db_path,
+        app_db=tmp_path / "app.db",
+        checkpoint_db=tmp_path / "checkpoints.db",
+        keys=DEMO_KEYS,
+        demo_keys=True,
+        public_url=url,
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(settings, provider=None, load_env=False), port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        if time.monotonic() > deadline:
+            pytest.fail("the test server did not start")
+        time.sleep(0.05)
+    yield url
+    server.should_exit = True
+    thread.join(10)
+
+
+@pytest.fixture()
+def page(base_url: str):
+    with playwright_sync.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(channel="chrome")
+        except Exception as error:  # noqa: BLE001 - any launch failure means no usable browser here
+            pytest.skip(f"Chrome is not available to Playwright: {error}")
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(base_url + "/")
+        yield page
+        browser.close()
+        assert not errors, f"JavaScript errors on the page: {errors}"
+
+
+def ask(page, question: str) -> None:
+    page.fill("#question", question)
+    page.click("#ask-button")
+    page.wait_for_function("!document.getElementById('ask-button').disabled", timeout=60_000)
+
+
+def axe_violations(page) -> list[str]:
+    axe = pytest.importorskip("axe_playwright_python.sync_playwright")
+    result = axe.Axe().run(page, options={"runOnly": {"type": "tag", "values": ["wcag2a", "wcag2aa", "wcag21aa"]}})
+    return [f"{item['id']} ({len(item['nodes'])})" for item in result.response["violations"]]
+
+
+def test_ask_see_steps_and_evidence_then_approve_and_audit(page):
+    page.wait_for_selector(".example-group button")
+    assert page.is_disabled("#use-llm")  # no LLM configured, so the fixed plan answers
+
+    # Ask; the live step list appears, then the answer with its verification status.
+    page.fill("#question", "What was the late-delivery rate in Q1 2018?")
+    page.click("#ask-button")
+    page.wait_for_selector("#stepper .step")
+    page.wait_for_function("!document.getElementById('ask-button').disabled", timeout=60_000)
+    assert page.inner_text("#banners .alert-title") == "Verified"
+    assert "%" in page.inner_text("#summary")
+
+    # Evidence opens inline under the claim, with the result table and the SQL it ran.
+    toggle = page.locator("#tab-findings .ev-toggle").first
+    toggle.click()
+    assert toggle.get_attribute("aria-expanded") == "true"
+    evidence = page.locator("#tab-findings .evidence").first
+    assert "Late-delivery rate" in evidence.inner_text()  # the value, with its plain-language name
+    assert evidence.locator("dl.kv").count() == 2  # the query facts, then the result
+    evidence.get_by_text("Query and parameters").click()
+    assert "SELECT" in evidence.locator("pre.code").first.inner_text()
+    assert "Parameters, in order: 2018-01-01, 2018-03-31" in evidence.inner_text()
+
+    # The Steps tab lists the finished run, including the verifier.
+    page.click("#tab-btn-trace")
+    assert "Checked every number" in page.inner_text("#tab-trace")
+    assert axe_violations(page) == []
+
+    # A share request waits for approval; the analyst cannot decide.
+    ask(page, SHARE)
+    page.wait_for_selector("#actions .approval[data-status=pending]")
+    assert "Only an approver can decide" in page.inner_text("#actions")
+
+    # The approver approves, confirms, and the card records who decided and the message ID.
+    page.click(".segmented button[data-role=approver]")
+    page.click(".nav-link[data-view=approvals]")
+    card = page.locator("#approval-list .approval[data-status=pending]").first
+    card.get_by_role("button", name="Approve and send").click()
+    assert "cfo@marketplace.example" in card.locator(".confirm").inner_text()
+    card.get_by_role("button", name="Send email").click()
+    sent = page.locator("#approval-list .approval[data-status=sent]").first
+    deadline = time.monotonic() + 30
+    while not sent.count():  # the agent resumes and sends in the background; reload the list as a user would
+        assert time.monotonic() < deadline, "the approved email was not sent within 30 s"
+        page.wait_for_timeout(1000)
+        page.click(".nav-link[data-view=approvals]")
+        page.wait_for_selector("#approval-list .approval")
+    assert "Approved by approver" in sent.inner_text()
+    assert "message m-" in sent.inner_text()
+    assert axe_violations(page) == []
+
+    # The audit log shows the request, the decision and the send.
+    page.click(".nav-link[data-view=audit]")
+    page.wait_for_selector("#audit-list table")
+    audit = page.inner_text("#audit-list")
+    for event in ("Question asked", "Approval requested", "Approved", "Email sent"):
+        assert event in audit

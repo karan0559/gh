@@ -23,13 +23,13 @@ do not.
 
 Ask: **"Why did the late-delivery rate rise in Q1 2018?"**
 
-- While it runs, point at the step tracker: understand, look up knowledge, plan, run tools, reflect, draft, verify, answer.
+- While it runs, point at the step list: understand, look up definitions, plan, run queries, review, write, check every number, release.
 - When it finishes:
-  - **Badges:** "Answered", "All numbers verified".
+  - **Banner:** "Verified", with the number of checks.
   - **Summary:** the rate rose from 8.69% in Q4 2017 to 12.88% in Q1 2018, up 4.19 percentage points.
   - **The split:** by customer state, the rate effect was +4.50 points and the mix effect -0.312: the rate rose inside states, rather than orders shifting to slow states. It is spread out: no single state holds more than 20.96% of the rise, and no single seller more than 4.64%.
   - **The stage:** only 19.49% of late orders in Q1 2018 were handed over late by the seller, so most lost time in transit.
-  - Click an evidence chip: the panel shows the tool, its arguments, the rows and the SQL that ran.
+  - Click the evidence under a finding, such as "Late-delivery rate · Q4 2017 vs Q1 2018": it opens under the claim with the result table, the SQL and its parameter values.
 - Say: "The LLM never computes a number. Every figure is checked against the tool output it cites. And it says where and when, not why: the data does not record carrier capacity or weather, so the agent does not invent a cause."
 
 ## 2. A gap between states (requirement 2) — 45 seconds
@@ -42,10 +42,10 @@ Ask: **"Why are deliveries to RJ late so much more often than deliveries to MG?"
 
 ## 3. Sharing needs a human (requirement 6) — about 1 minute
 
-1. As **Analyst**, ask: **"Send the Q1 2018 late-delivery report to partner@outside.example"**. A yellow card says **waiting for approval**, with the policy flag. Nothing has been sent.
+1. As **Analyst**, ask: **"Send the Q1 2018 late-delivery report to partner@outside.example"**. A card marked **Waiting for approval** shows the email and the policy warning. Nothing has been sent.
 2. Switch to **Approver**, open **Approvals**: the full email and the red policy warning.
-3. **Edit recipients** to `partner-desk@marketplace.example`, then submit. The request completes: **Email sent**; the outbox shows one email.
-4. **Audit log**: request created, approval requested, approved (edited, with the reason), email sent.
+3. **Edit recipients** to `partner-desk@marketplace.example`, click **Send to these recipients**, then confirm with **Send email**. The request completes: **Email sent**; the outbox shows one email.
+4. **Audit log**: question asked, approval requested, approved (edited, with the reason), email sent.
 - Say: "The gate lives in the tool, not the prompt. Without an approved record the tool refuses, whatever the model says, and the approval ID is the idempotency key, so a double click sends one email."
 
 ## 4. Guardrails (requirements 7, 8) — 30 seconds
