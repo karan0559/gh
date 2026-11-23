@@ -1,6 +1,6 @@
 # ADR 0003: Prefer governed tools over free-form SQL
 
-**Status:** accepted, 6 Nov 2026
+**Status:** accepted, 6 Nov 2026. Still in force after the move to real data (ADR 0007): the domain tools are now `compute_metric`, `compare_periods`, `explain_rate_change` and `check_delivery_stage`.
 
 ## Context
 

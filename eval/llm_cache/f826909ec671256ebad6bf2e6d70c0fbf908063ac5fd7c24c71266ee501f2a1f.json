@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The computed late-delivery rate for the period 2017-01-01 to 2018-08-31 is 6.7888%, based on 96,203 delivered orders. This answers the query directly.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1750, "completion_tokens": 174}

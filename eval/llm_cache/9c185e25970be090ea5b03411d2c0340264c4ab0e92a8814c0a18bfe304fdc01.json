@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric step returned a freight_share of 14.3939% for the period 2018-01-01 to 2018-06-30 (first half of 2018) over 40,270 delivered orders. This directly answers the question.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1768, "completion_tokens": 199}

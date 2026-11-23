@@ -226,3 +226,24 @@ def test_a_small_figure_rounded_correctly_passes(claim, passes):
     )
     draft = Draft(summary="Done.", findings=[Finding(claim=claim, evidence=[OTHER_ID])])
     assert verify_draft(draft, [evidence]).passed is passes
+
+
+@pytest.mark.parametrize(
+    ("text", "passes"),
+    [
+        ("The mix effect was -0.31 points.", True),  # 0.312 rounded correctly: held for review on 21 Nov, real LLM
+        ("The mix effect was -0.312 points.", True),
+        ("The mix effect was -0.32 points.", False),  # wrong at the written precision
+        ("The mix effect was -0.3 points.", False),  # one significant digit and 4% off
+    ],
+)
+def test_a_small_figure_with_decimals_rounded_correctly_passes(text, passes):
+    call = ToolCall(
+        tool="explain_rate_change",
+        args={},
+        ok=True,
+        evidence_id="explain_rate_change#dddddddd",
+        result={"evidence_id": "explain_rate_change#dddddddd", "total": {"mix_effect": -0.312}},
+    )
+    draft = Draft(summary="Done.", findings=[Finding(claim=text, evidence=[call.evidence_id])])
+    assert verify_draft(draft, [call]).passed is passes

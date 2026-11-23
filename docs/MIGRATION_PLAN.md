@@ -1,7 +1,9 @@
 # Migration plan: from synthetic NovaRetail data to the real Olist dataset
 
-**Status: proposal, waiting for Karan's approval. No agent code has been changed.** Written 21 Nov 2026 on
-branch `real-data`. The inputs are the Phase 0 audit (in chat), [DATA_PROFILE.md](DATA_PROFILE.md),
+**Status: approved by Karan on 21 Nov 2026 and implemented the same day on branch `real-data`:** steps 2 to 12
+and the step 13 LLM subset. Cut, as the cut list allows: `flag_seller` (cut 1), the `category` dimension (part of
+cut 4) and the full 30-case LLM run (cut 6). Not done: the live deploy, which needs Karan to push and to add the
+Kaggle token on Render. Written 21 Nov 2026. The inputs are the Phase 0 audit (in chat), [DATA_PROFILE.md](DATA_PROFILE.md),
 [DATA_DECISIONS.md](DATA_DECISIONS.md), [HYPOTHESES.md](HYPOTHESES.md) and [FINDINGS.md](FINDINGS.md).
 
 ## 1. Goal

@@ -192,6 +192,12 @@ class AgentNodes:
                     # On 17 Nov the model called "Can I see customer emails?" unknown, which the rules answer.
                     classification = by_rules.model_copy(update={"state": classification.state})
                     note = f"The LLM was unsure; the rules read this as {by_rules.intent}."
+                elif _cannot_run(classification.intent, entities) and by_rules.intent == "kpi_lookup":
+                    # On 21 Nov the model called "How much lower are review scores when an order arrives late?" a
+                    # root cause. With no period and no change over time named, that cannot run, so it asked for a
+                    # period; the rules read it as a lookup over the whole window, which is what was asked.
+                    classification = by_rules.model_copy(update={"state": classification.state})
+                    note = "No period or change over time was named, so this is answered as a lookup."
         requested_intent = classification.intent
         share = classification.intent == "report_share" or is_share_request(question)
         if share:
@@ -338,7 +344,8 @@ class AgentNodes:
         steps = decision.steps[:MAX_STEPS_PER_TURN]
         assessment = decision.assessment
         if intent == "root_cause":
-            # Playbook step 1 is not left to the model: code adds any of the seasonality comparisons it left out.
+            # The playbook's opening is not left to the model: code adds the comparisons (or, for a gap between states,
+            # the state rates and the stage check) that the plan left out.
             planned = {_call_key(step.tool, step.args) for step in steps}
             added = [
                 step
@@ -347,7 +354,7 @@ class AgentNodes:
             ]
             if added:
                 steps = [*added, *steps]
-                note = f"Code added {len(added)} playbook comparison(s) for seasonality and peers."
+                note = f"Code added {len(added)} playbook step(s) the plan left out."
                 assessment = f"{assessment.rstrip('. ')}. {note}"
         return {
             "pending_steps": _steps_json(steps),
@@ -605,6 +612,11 @@ class AgentNodes:
             "attempts": result["attempts"],
         }
         return _with_action(response, action, entry)
+
+
+def _cannot_run(intent: str, entities: Entities) -> bool:
+    """A change question with no period and no second state to compare: there is nothing to compare."""
+    return intent in ("root_cause", "comparison") and not entities.periods and len(entities.states) < 2
 
 
 def _seasonality_contradiction(state: AgentState, draft: Draft) -> Problem | None:

@@ -1,0 +1,1 @@
+{"text": "{\"intent\":\"comparison\",\"confidence\":1,\"metric\":\"avg_review_score\",\"state\":null,\"group_by\":\"lateness\",\"comparison\":null}", "provider": "groq", "model": "openai/gpt-oss-20b", "prompt_tokens": 353, "completion_tokens": 229}

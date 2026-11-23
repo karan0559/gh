@@ -1,9 +1,13 @@
-# InsightPilot: one container serving the API, the web page and the mock mail service.
-# sales.db is generated at build time (seed 42), so the image always carries the data the tests and evaluation use.
-# To update the base image: docker pull python:3.12-slim, then copy its digest here.
+# InsightPilot: one container serving the API, the web page and the mock services.
+# The build stage gets the Olist CSV files and builds data/olist.db; only that database reaches the runtime image.
+#   Real data, on Render or locally:  set KAGGLE_USERNAME and KAGGLE_KEY as build args (Render passes service
+#                                     environment variables to docker build), or have the 9 files in ./dataset.
+#   CI or a quick test:               docker build --build-arg DATASET_SOURCE=fixture .  (synthetic, no token)
+# The token is used only in the build stage, which is not shipped. To update the base image: docker pull
+# python:3.12-slim, then copy its digest here.
 ARG PYTHON_IMAGE=python:3.12.16-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
-# Build stage: install dependencies into a virtual environment and generate the dataset.
+# Build stage: install dependencies into a virtual environment, then fetch and load the dataset.
 FROM ${PYTHON_IMAGE} AS build
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -17,10 +21,24 @@ RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install -r requirements.txt \
     && /opt/venv/bin/pip uninstall -y pip
 
-COPY data/ data/
-RUN /opt/venv/bin/python -m data.generate --db data/sales.db --truth /tmp/ground_truth.json
+COPY data/__init__.py data/olist_fixture.py data/
+COPY scripts/__init__.py scripts/load_real_data.py scripts/derive_real_data.py scripts/fetch_olist.py scripts/
+# Local builds may carry the CSVs in ./dataset; a build from the repository has none (they are never committed).
+# requirements.txt is listed so this COPY has a source even when ./dataset is absent.
+COPY requirements.txt dataset* raw/
 
-# Runtime stage: only what the service needs. No pip, generator or evaluation code.
+ARG DATASET_SOURCE=kaggle
+ARG KAGGLE_USERNAME
+ARG KAGGLE_KEY
+RUN if [ "$DATASET_SOURCE" = "fixture" ]; then \
+        /opt/venv/bin/python scripts/fetch_olist.py --out raw --fixture; \
+    else \
+        KAGGLE_USERNAME="$KAGGLE_USERNAME" KAGGLE_KEY="$KAGGLE_KEY" /opt/venv/bin/python scripts/fetch_olist.py --out raw; \
+    fi \
+    && /opt/venv/bin/python scripts/load_real_data.py --raw raw --db data/olist.db \
+    && rm -rf raw
+
+# Runtime stage: only what the service needs. No pip, raw data, loader or evaluation code.
 FROM ${PYTHON_IMAGE} AS runtime
 
 ENV PATH=/opt/venv/bin:$PATH \
@@ -30,8 +48,8 @@ ENV PATH=/opt/venv/bin:$PATH \
 WORKDIR /app
 
 COPY --from=build /opt/venv /opt/venv
-COPY --from=build /build/data/sales.db data/sales.db
-COPY data/__init__.py data/config.py data/
+COPY --from=build /build/data/olist.db data/olist.db
+COPY data/__init__.py data/
 COPY data/glossary/ data/glossary/
 COPY tools/ tools/
 COPY agent/ agent/
@@ -45,7 +63,7 @@ RUN useradd --create-home --uid 10001 app \
     && chown app:app var
 
 USER app
-ENV INSIGHTPILOT_DB=/app/data/sales.db \
+ENV INSIGHTPILOT_DB=/app/data/olist.db \
     INSIGHTPILOT_APP_DB=/app/var/app.db \
     INSIGHTPILOT_CHECKPOINT_DB=/app/var/checkpoints.db \
     INSIGHTPILOT_LLM_CACHE=/app/var/llm_cache \

@@ -290,7 +290,8 @@ def score_baseline(case: dict[str, Any], answer: str, expected: dict[str, Any]) 
 
 
 def run_mode(mode: str, db_path: Path, only: str | None) -> list[dict[str, Any]]:
-    cases = [case for case in load_frozen()["cases"] if not only or case["id"].startswith(only)]
+    prefixes = tuple(item.strip() for item in only.split(",")) if only else ()
+    cases = [case for case in load_frozen()["cases"] if not prefixes or case["id"].startswith(prefixes)]
     provider = None
     if mode in ("agent", "baseline"):
         load_dotenv()
@@ -425,13 +426,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the InsightPilot evaluation.")
     parser.add_argument("--mode", choices=["fixed", "faults", "agent", "baseline"], required=True)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
-    parser.add_argument("--only", help="Run cases whose ID starts with this, e.g. kpi or rc-01.")
+    parser.add_argument("--only", help="Run cases whose ID starts with one of these, e.g. kpi or rc-01,glo.")
+    parser.add_argument(
+        "--save-subset",
+        action="store_true",
+        help="With --only, save the results as <mode>_subset.json, labelled as a subset in the summary.",
+    )
     arguments = parser.parse_args(argv)
     results = run_mode(arguments.mode, arguments.db, arguments.only)
+    label = f"{arguments.mode}_subset" if arguments.only else arguments.mode
     summary = summarise(arguments.mode, results)
+    summary["mode"] = label
+    if arguments.only:
+        summary["subset"] = arguments.only
     RESULTS_DIR.mkdir(exist_ok=True)
-    if not arguments.only:
-        out = RESULTS_DIR / f"{arguments.mode}.json"
+    if not arguments.only or arguments.save_subset:
+        out = RESULTS_DIR / f"{label}.json"
         out.write_text(
             json.dumps(
                 {"cases_sha256": frozen_file_sha256(), "summary": summary, "results": results},

@@ -63,6 +63,7 @@ class Quantity(BaseModel):
     precision: float = Field(description="Half a unit of the last digit written, e.g. 0.005M for ₹245.14M.")
     significant: int = Field(default=0, description="Significant digits written: 2 for ₹0.55M, 5 for ₹245.14M.")
     scaled: bool = Field(default=False, description="Written with a scale word such as M, lakh or crore.")
+    decimals: int = Field(default=0, description="Digits written after the decimal point: 2 for 0.31.")
 
 
 class Problem(BaseModel):
@@ -123,6 +124,7 @@ def extract_quantities(text: str) -> list[Quantity]:
                 precision=0.5 * 10**-decimals * scale,
                 significant=len(match[1].replace(",", "").replace(".", "").lstrip("0")),
                 scaled=scale > 1,
+                decimals=decimals,
             )
         )
     return quantities
@@ -178,7 +180,11 @@ def _close(quantity: Quantity, actual: float) -> bool:
     difference = abs(quantity.value - actual)
     if difference > quantity.precision * (1 + 1e-9):
         return False
-    return difference <= NUMERIC_TOLERANCE * actual or (quantity.scaled and quantity.significant >= 2)
+    # Correct rounding at the written precision also passes for a figure written with decimals or a scale word and
+    # two or more significant digits: "0.31" for 0.312 (21 Nov, real LLM, case rc-01). A bare "11" for 10.6 or a
+    # coarse "0.3" for 0.312 still needs 0.5%.
+    rounded_as_written = (quantity.scaled or quantity.decimals > 0) and quantity.significant >= 2
+    return difference <= NUMERIC_TOLERANCE * actual or rounded_as_written
 
 
 def number_is_grounded(quantity: Quantity, numbers: Sequence[float]) -> bool:

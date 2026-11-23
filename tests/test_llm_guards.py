@@ -99,7 +99,7 @@ def test_code_adds_the_comparisons_the_model_left_out(olist_db_path):
         HEADLINE, olist_db_path, ScriptedLLM(interpret=[classification], plan=[only_split], draft=[PLAIN_DRAFT])
     )
     plan = next(entry for entry in record.trace if entry["node"] == "plan")
-    assert "Code added 3 playbook comparison(s)" in plan["assessment"]
+    assert "Code added 3 playbook step(s)" in plan["assessment"]
     compared = [call.args["period_a"] for call in record.tool_calls if call.tool == "compare_periods"]
     assert {"start": "2017-01-01", "end": "2017-03-31"} in compared  # the same two quarters a year earlier
 
@@ -119,3 +119,27 @@ def test_the_denial_detector():
     assert denies_seasonality("This looks seasonal, not an anomaly") is None
     assert denies_seasonality("It is partly seasonal") is None
     assert denies_seasonality("It is not only seasonal") is None
+
+
+def test_a_change_question_with_nothing_to_compare_is_answered_as_a_lookup(olist_db_path):
+    """On 21 Nov the real model called this a root cause; with no period that cannot run, so it asked for one."""
+    root_cause = json.dumps({"intent": "root_cause", "confidence": 0.9, "metric": "avg_review_score"})
+    record = run(
+        "How much lower are review scores when an order arrives late?",
+        olist_db_path,
+        ScriptedLLM(interpret=[root_cause], draft=[PLAIN_DRAFT]),
+    )
+    assert record.trace[0]["intent"] == "kpi_lookup"
+    assert "answered as a lookup" in record.trace[0]["note"]
+    assert record.response.status != "needs_clarification"
+
+
+def test_code_adds_the_state_gap_steps_the_model_left_out(olist_db_path):
+    classification = json.dumps({"intent": "root_cause", "confidence": 0.9, "metric": "late_delivery_rate"})
+    record = run(
+        "Why are deliveries to RJ late so much more often than deliveries to SP?",
+        olist_db_path,
+        ScriptedLLM(interpret=[classification], plan=[decision(done=True)], draft=[PLAIN_DRAFT]),
+    )
+    tools = [call.tool for call in record.tool_calls]
+    assert "compute_metric" in tools and "check_delivery_stage" in tools

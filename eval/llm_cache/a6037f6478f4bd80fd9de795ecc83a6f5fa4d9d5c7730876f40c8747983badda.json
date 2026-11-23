@@ -1,0 +1,1 @@
+{"text": "{\"assessment\":\"The compute_metric step returned a late-delivery rate of 12.8812% for Q1 2018 (based on 20,627 delivered orders). This directly answers the question.\",\"done\":true,\"steps\":[]}", "provider": "groq", "model": "openai/gpt-oss-120b", "prompt_tokens": 1821, "completion_tokens": 161}
