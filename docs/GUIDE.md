@@ -48,7 +48,7 @@ python -m venv .venv
 pip install -r requirements-dev.txt -r requirements.txt
 ```
 
-Put the 9 Olist CSV files in `dataset\`, downloaded from https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce. Alternatively, set `KAGGLE_USERNAME` and `KAGGLE_KEY` and run `python scripts\fetch_olist.py`. Then:
+Put the 9 Olist CSV files in `dataset\`, downloaded from https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce. Alternatively, put your `kaggle.json` in `%USERPROFILE%\.kaggle\` and run `python scripts\fetch_olist.py`. Then:
 
 ```
 python scripts\load_real_data.py      # builds data\olist.db (about 2 minutes, 196.5 MB)
@@ -62,8 +62,8 @@ python -m api                         # then open http://127.0.0.1:8000
 
 ### On Render
 
-`render.yaml` describes the service. The image downloads the data while it builds, so the service needs two more secrets in **Dashboard → insightpilot → Environment**:
-- `KAGGLE_USERNAME` and `KAGGLE_KEY`, from Kaggle → Settings → API → Create New Token.
+`render.yaml` describes the service. The image downloads the data while it builds, so the service needs:
+- **A Secret File named `kaggle.json`**: **Dashboard → insightpilot → Environment → Secret Files → Add**, filename `kaggle.json`, contents the file Kaggle downloads under Settings → API → Create New Token. Plain environment variables will not work: Render passes them to the build as build arguments, which can leak into image metadata, and it ignores `sync: false` variables added to `render.yaml` after the Blueprint was created.
 - `GROQ_API_KEY` and the two role keys, as before.
 
 ### Everyday commands

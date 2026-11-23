@@ -36,6 +36,6 @@ In a meeting, Incedo asked for three things:
 
 - **The data needs explicit cleaning decisions:** D1 to D16 in [DATA_DECISIONS.md](../DATA_DECISIONS.md). Every order is kept and problems are flagged.
 - **Answers are correlations in observational data.** The agent says where and when lateness changed, not why. The glossary, prompts and templates enforce that.
-- **The database is 196.5 MB.** The image downloads the data at build time, with a Kaggle token as a build argument, because raw data is never committed.
+- **The database is 196.5 MB.** The image downloads the data at build time, with the Kaggle token mounted as a build secret (a Render Secret File named `kaggle.json`), because raw data is never committed.
 - **The licence forbids commercial use.** That suits a learning project, but the same data could not serve a paying client.
 - **LLM results from before 21 Nov no longer apply.** The NovaRetail results and LLM cache are archived in `eval/archive/`.

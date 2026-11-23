@@ -137,3 +137,20 @@ key for evaluating the agent. All 35 tests passed.
 - No expected answer was changed. kpi-10 (which asks for the overall rate as well as the top state) and glo-01 (an ambiguous question) may be over-strict as cases. Per the rule, that is for Karan to decide: retire and replace them with a log entry, not edit them.
 
 **Next time:** check claims as well as numbers. An LLM judge that compares each sentence with its cited result is the missing layer, and real data exposed it within one run.
+
+## 23 Nov 2026: the first Render build of the real-data image failed
+**Tried:** declaring `KAGGLE_USERNAME` and `KAGGLE_KEY` in `render.yaml` with `sync: false`, and reading them in the Docker build stage as build arguments.
+
+**Happened (MEASURED, Render build log, 23 Nov 09:59 UTC):** the build stopped at the download step with "No Kaggle token", exit code 2. Nothing was deployed, and the previous version stayed live.
+
+**Why (from Render's documentation, read the same day):**
+- Render "ignores any environment variables with `sync: false`" added after a Blueprint was created, so the two variables never existed on the service.
+- Render also passes environment variables to `docker build` as build arguments, and warns: "do not reference any build arguments that contain sensitive values … use a secret file instead."
+
+**Changed:**
+- The token is now a Render Secret File named `kaggle.json`, read through `RUN --mount=type=secret,id=kaggle_json`, so it never reaches an image layer or build-argument metadata.
+- The token build arguments are gone.
+- `kaggle.json` is in `.dockerignore`, because Render copies secret files into the build context.
+- The fetcher accepts the classic `{"username","key"}` file or a single API token. Neither has been tried against Kaggle yet.
+
+**Next time:** read the hosting platform's rules for secrets before writing a build that needs one. A CI build from a fixture proved the Dockerfile works, but not that the real secret reaches it.

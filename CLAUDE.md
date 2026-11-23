@@ -82,7 +82,7 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 pip install -r requirements.txt
 # Put the 9 Olist CSVs in dataset/ (https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),
-# or: python scripts/fetch_olist.py  (with KAGGLE_USERNAME and KAGGLE_KEY set)
+# or: python scripts/fetch_olist.py  (with kaggle.json in ~/.kaggle; on Render, a Secret File)
 python scripts/load_real_data.py      # writes data/olist.db (~2 min, 196.5 MB)
 python -m pytest -q                   # tests use the fixture, so they need no real data
 ruff check . && ruff format --check .
