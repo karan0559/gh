@@ -4,6 +4,17 @@ All notable changes. Dates are 2026.
 
 ## [Unreleased]
 
+### Changed (24 Nov): the web page redesigned as an operations tool, frontend only
+The APIs, agent, tools, verifier and approval logic are unchanged. The design, its states and the measured results are in [UI_BRIEF.md](docs/UI_BRIEF.md); before and after screenshots are in `docs/screenshots/redesign/`.
+- **Look:** one neutral grey scale, one blue accent, status colours used only for status. Design tokens are defined once in `ui/app.css`. Dense tables with tabular numbers and units in the headers.
+- **Evidence:** opens under the claim it supports, with a plain-language label, the result table, the SQL and its parameter values. This replaces the side drawer.
+- **Progress:** a step list where each step reads Waiting, Running, Done, Failed or Retried, with each query as a sub-row.
+- **Status banner:** says in plain language whether the answer is verified, held for review, blocked or has no data.
+- **Approval card:** says what will happen and to whom, and asks for confirmation. Approve is disabled while the policy refuses the recipients. The card shows who decided and when, and the message ID.
+- **States:** server unreachable (with a health poll), 429, 503 and run errors are handled. The API key prompt is now an accessible dialog instead of `window.prompt`.
+- **Accessibility:** WCAG AA contrast, ARIA tabs with arrow keys, an `aria-live` region for progress, and focusable table regions. The final run had 0 axe violations across 37 screens, with no horizontal page scroll at 390px.
+- **Tests:** `tests/test_ui_smoke.py` drives the installed Chrome with Playwright: ask, see the steps, open the evidence, approve, read the audit log. It includes an axe check. `playwright` and `axe-playwright-python` were added to `requirements-dev.txt` only.
+
 ### Changed (21 Nov): real data, on branch `real-data`
 Incedo asked for a real dataset and a genuine business problem, so the agent moved from synthetic NovaRetail data
 to the Olist Brazilian E-Commerce Public Dataset ([ADR 0007](docs/adr/0007-real-data.md),

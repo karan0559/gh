@@ -6,3 +6,7 @@ mypy==2.4.1
 pre-commit==4.7.0
 # starlette.testclient needs httpx2; it is otherwise only pulled in indirectly by langsmith
 httpx2==2.16.0
+# Browser smoke test and accessibility check of the web page (tests/test_ui_smoke.py). Playwright drives the
+# installed Chrome (channel="chrome"), so no browser download is needed; the test skips when Chrome is absent.
+playwright==1.65.2
+axe-playwright-python==0.1.9
