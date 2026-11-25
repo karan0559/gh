@@ -10,7 +10,7 @@ services:
     region: singapore
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /health
+    healthCheckPath: /ready
     autoDeployTrigger: "off"
     # The Docker build downloads the Olist dataset. It needs a Secret File named kaggle.json on the service
     # (Dashboard > Environment > Secret Files), from Kaggle > Settings > API > Create New Token. Blueprints cannot

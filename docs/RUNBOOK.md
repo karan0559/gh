@@ -1,6 +1,17 @@
 # Runbook
 
-Start with `GET /health` (is the process alive?) and `GET /ready` (which dependency is failing?). Every log line is JSON with a `request_id`, and the same ID is in the `X-Request-ID` response header, the trace and the audit rows.
+Start with `GET /health` for liveness and `GET /ready` for readiness. Readiness checks the Olist analysis tables and
+writable application storage. The `llm_key_configured` field reports provider configuration while the fixed plan
+remains available. The `X-Request-ID` response header ties requests to JSON logs, traces and audit rows.
+
+## Verify a Render deployment
+
+1. Add the `kaggle.json` Secret File in the service's Environment settings. Confirm the analyst and approver keys are
+   configured, then use **Manual Deploy → Deploy latest commit**. [Render build secrets](https://render.com/docs/docker-secrets)
+2. Check that `GET /ready` returns 200 and `GET /v1/config` reports 2017-01-01 through 2018-08-31. A healthy
+   response alone can still come from the previous deployment.
+3. Run `python -m eval.smoke --base <url>` with `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` configured. Add
+   `--llm` to also exercise a live-model response. This test creates requests, approval records and a mock email.
 
 ## Groq is down or rate-limited
 
@@ -42,4 +53,3 @@ Take backups with `python -m scripts.backup_app_db backup --db var/app.db --out 
 1. This is normal on the free tier after 15 minutes idle. Open `/health` and wait.
 2. Before a demo, open the site at least a minute early.
 3. A wake-up is a restart, so `app.db` starts empty: earlier requests return 404, and pending approvals and audit rows are gone. Use Docker Compose when durability matters.
-4. After a push, deploy by hand: **Manual Deploy → Deploy latest commit**. Then run `python -m eval.smoke --base <url>`.

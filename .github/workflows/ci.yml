@@ -83,6 +83,19 @@ jobs:
           docker run --rm insightpilot:ci python -c "import sqlite3; c = sqlite3.connect('file:/app/data/olist.db?mode=ro', uri=True); print(c.execute('SELECT COUNT(*) FROM order_facts').fetchone()[0])"
           test -z "$(docker run --rm insightpilot:ci sh -c 'ls /app/data/*.csv /build 2>/dev/null')"
 
+      - name: Starts and becomes ready without an LLM key
+        run: |
+          container=$(docker run --detach --health-interval=2s insightpilot:ci)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if [ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs "$container"
+          exit 1
+
   types:
     runs-on: ubuntu-latest
     steps:

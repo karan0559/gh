@@ -12,7 +12,7 @@ const STAGES = [
   { key: "execute", label: "Run queries" },
   { key: "reflect", label: "Review the results" },
   { key: "draft", label: "Write the answer" },
-  { key: "verify", label: "Check every number" },
+  { key: "verify", label: "Check the evidence" },
   { key: "respond", label: "Release the answer" },
 ];
 const NEXT = { interpret: "retrieve", retrieve: "plan", plan: "execute", execute: "reflect", reflect: "execute", draft: "verify", verify: "respond" };
@@ -252,8 +252,18 @@ async function loadConfig() {
       $("use-llm").checked = false;
       $("use-llm").disabled = true;
     }
-    $("data-range").textContent =
-      `Olist marketplace orders, ${data.data_range.start} to ${data.data_range.end}. Amounts in BRL. ${data.attribution || ""}`;
+    const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    $("data-range").textContent = `${date.format(new Date(data.data_range.start))} – ${date.format(new Date(data.data_range.end))}`;
+    const source = clear($("dataset-source"));
+    if (data.data_source?.url.startsWith("https://www.kaggle.com/")) {
+      source.append(
+        el("a", { text: "Olist on Kaggle", title: data.data_source.name, attrs: { href: data.data_source.url } }),
+        el("span", { text: data.data_source.license }),
+      );
+    } else if (data.attribution) {
+      source.textContent = data.attribution;
+    }
+    source.hidden = !source.childNodes.length;
     renderExamples(data.examples);
     auth.keys = data.demo_keys;
     if (auth.keys) setRole(recall("insightpilot-role") || "analyst");
@@ -272,14 +282,21 @@ function renderExamples(examples) {
     if (!groups.has(example.group)) groups.set(example.group, []);
     groups.get(example.group).push(example.question);
   }
+  const questionList = (questions) => el("ul", {}, questions.map((question) => el("li", {}, el("button", {
+    type: "button", text: question,
+    onClick: () => { $("question").value = question; autosize(); submit(); },
+  }))));
+  const featured = ["Root cause", "Metrics", "Compare"]
+    .map((group) => groups.get(group)?.shift())
+    .filter(Boolean);
+  if (featured.length) container.append(el("div", { className: "example-group" }, questionList(featured)));
+  const more = el("details", { className: "more-examples" }, el("summary", { text: "More example questions" }));
   for (const [group, questions] of groups) {
-    container.append(el("section", { className: "example-group" }, [
-      el("h2", { text: group }),
-      el("ul", {}, questions.map((question) => el("li", {}, el("button", {
-        type: "button", text: question, onClick: () => { $("question").value = question; autosize(); submit(); },
-      })))),
-    ]));
+    if (questions.length) {
+      more.append(el("section", { className: "example-group" }, [el("h3", { text: group }), questionList(questions)]));
+    }
   }
+  if (more.childElementCount > 1) container.append(more);
 }
 
 function setTheme(theme) {
@@ -302,7 +319,7 @@ function autosize() {
 async function submit(event) {
   if (event) event.preventDefault();
   const question = $("question").value.trim();
-  if (question.length < 3 || pollTimer) return;
+  if (question.length < 3 || $("ask-button").disabled) return;
   lastQuestion = question;
   showView("ask");
   startRunView(question);
@@ -375,7 +392,7 @@ function stopWorking() {
   clearInterval(clockTimer);
   $("progress").hidden = true;
   $("ask-button").disabled = false;
-  $("ask-button").textContent = "Ask";
+  $("ask-button").textContent = "Run analysis";
 }
 
 function finishWithError(error) {
@@ -450,7 +467,7 @@ function renderProgress(trace) {
 /* ---------- the finished answer ---------- */
 
 function statusText(response) {
-  if (response.status === "answered") return response.needs_human_review ? "held for human review" : "verified";
+  if (response.status === "answered") return response.needs_human_review ? "held for human review" : "evidence checks passed";
   return { needs_clarification: "needs one more detail", no_data: "no data", blocked: "blocked", not_supported: "not supported" }[response.status] || response.status;
 }
 
@@ -475,6 +492,7 @@ function renderRun(run) {
   renderBanners(response, run);
   $("summary").textContent = response.summary;
   $("summary").hidden = response.status === "needs_clarification" && !!response.clarifying_question;
+  renderComparison(response, run.tool_calls);
   const assumptions = clear($("assumptions"));
   assumptions.hidden = !response.assumptions.length;
   if (response.assumptions.length) {
@@ -488,10 +506,43 @@ function renderRun(run) {
   setTab("findings");
 }
 
+function renderComparison(response, calls) {
+  const panel = clear($("answer-comparison"));
+  panel.hidden = true;
+  if (response.status !== "answered" || response.needs_human_review) return;
+  if (!["comparison", "root_cause"].includes(response.intent)) return;
+  const cited = new Set(response.findings.flatMap((finding) => finding.evidence));
+  const comparison = calls.find((call) => call.ok && call.tool === "compare_periods" &&
+    call.result?.unit === "percent" && cited.has(call.evidence_id));
+  if (!comparison) return;
+  const result = comparison.result;
+  const values = [result.total.value_a, result.total.value_b];
+  if (!values.every((value) => Number.isFinite(value) && value >= 0 && value <= 100)) return;
+  const axisMax = Math.max(5, Math.ceil(Math.max(...values) / 5) * 5);
+  const evidence = el("div", {});
+  const source = evidenceToggle(comparison.evidence_id, evidence);
+  source.textContent = "View source query";
+  evidence.prepend(source);
+  const labels = [periodLabel(result.period_a), periodLabel(result.period_b)];
+  panel.append(el("figure", { className: "comparison" }, [
+    el("figcaption", {}, [
+      el("strong", { text: (METRICS[result.metric] || result.metric) + filtersText(result.filters) }),
+      el("span", { className: "muted label", text: `Scale 0–${axisMax}%` }),
+    ]),
+    ...values.map((value, index) => el("div", { className: "comparison-row" }, [
+      el("span", { text: labels[index] }),
+      el("meter", { attrs: { min: "0", max: String(axisMax), value: String(value), "aria-hidden": "true" } }),
+      el("span", { className: "num", text: valueText(value, "percent") }),
+    ])),
+    evidence,
+  ]));
+  panel.hidden = false;
+}
+
 function renderMeta(response, run) {
   const meta = clear($("run-meta"));
   const tokens = response.usage.prompt_tokens + response.usage.completion_tokens;
-  const answeredBy = response.mode === "llm" ? `LLM (${config.providerLabel || "configured provider"})` : "fixed plan, no LLM";
+  const answeredBy = response.mode === "llm" ? `LLM (${config.providerLabel || "configured provider"})` : "fixed analysis plan";
   const parts = [
     `Answered by ${answeredBy}`,
     `${run.elapsed ?? "—"} s`,
@@ -516,16 +567,16 @@ function renderBanners(response, run) {
   } else if (response.needs_human_review) {
     const problems = (verify && verify.problems) || [];
     box.append(alertBox("danger", "Held for human review", [
-      "Verification failed twice, so treat this answer as unchecked until someone reviews it.",
-      problems.length ? "Not found in the evidence each claim cites:" : null,
+      "Review the flagged items before relying on this answer.",
+      problems.length ? "Items flagged by the evidence checks" : null,
       problems.length ? problems.map((problem) => `${problem.location}: ${problem.kind} “${problem.text}”`) : null,
     ]));
   } else if (response.status === "answered") {
     const checked = verify ? verify.checked : null;
-    box.append(alertBox("success", "Verified", [
+    box.append(alertBox("success", "Evidence checks passed", [
       checked === null
-        ? "No numbers needed checking."
-        : `All ${checked} numbers, dates and citations match the query results they cite. Correlation in this data is not proof of cause.`,
+        ? "Inspect the findings and their sources for context."
+        : `${checked} automated checks passed for numbers, dates and citations. Review the cited evidence to confirm how each finding interprets the data.`,
     ]));
   }
   const reason = fallbackReason(run);
@@ -740,12 +791,12 @@ function renderFindings(response, run) {
   if (!response.findings.length) {
     panel.append(el("p", { className: "muted", text: "No findings. The answer above explains why." }));
   } else {
-    panel.append(el("ol", { className: "findings" }, response.findings.map((finding, index) => {
+    panel.append(el("ul", { className: "findings" }, response.findings.map((finding) => {
       const body = el("div", {});
       const links = el("div", { className: "evidence-links" }, [el("span", { className: "label", text: "Evidence:" })]);
       for (const id of finding.evidence) links.append(evidenceToggle(id, body));
       body.prepend(el("p", { className: "finding-claim", text: finding.claim }), links);
-      return el("li", { className: "finding" }, [el("span", { className: "finding-n", text: `${index + 1}.` }), body]);
+      return el("li", { className: "finding" }, body);
     })));
   }
   if (response.citations.length) {
@@ -798,14 +849,16 @@ function describe(entry) {
       return { title: entry.template ? "Wrote the answer from a template" : `Wrote the answer${entry.attempt > 1 ? " again" : ""}`, meta: entry.attempt ? `attempt ${entry.attempt}` : "", text: entry.note || (entry.findings !== undefined ? `${entry.findings} findings` : "") };
     case "verify":
       return {
-        title: entry.passed ? "Checked every number, date and citation" : "Check found problems",
+        title: entry.passed ? "Completed evidence checks" : "Evidence checks found problems",
         meta: `${entry.checked} checks`,
         text: (entry.problems || []).map((problem) => `${problem.location}: ${problem.kind} “${problem.text}” not in its evidence`).join("\n"),
       };
     case "respond":
-      return { title: "Released the answer", text: entry.needs_human_review ? "Flagged for human review." : "" };
+      return { title: entry.needs_human_review ? "Flagged the answer for human review" : "Released the answer" };
     case "propose_action":
-      return { title: "Proposed an email for approval", text: entry.to ? `To ${entry.to.join(", ")}` : entry.status };
+      return entry.status === "not_sent"
+        ? { title: "Report held from sharing" }
+        : { title: "Proposed an email for approval", text: entry.to ? `To ${entry.to.join(", ")}` : entry.status };
     case "approval":
       return { title: `Approver decided: ${entry.decision}`, text: "" };
     case "execute_action":
@@ -900,7 +953,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("ask-form").addEventListener("submit", submit);
   $("question").addEventListener("input", autosize);
   $("question").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
   });
   $("tabs").addEventListener("click", (event) => {
     const tab = event.target.closest('[role="tab"]');
@@ -1026,7 +1079,9 @@ async function renderActions(response) {
   const actions = response.actions || [];
   if (!actions.length) return;
   let approvals = [];
-  try { approvals = await api("/v1/approvals"); } catch (_) { /* shown below as a plain notice */ }
+  if (actions.some((action) => action.approval_id)) {
+    try { approvals = await api("/v1/approvals"); } catch (_) { /* shown below as a plain notice */ }
+  }
   for (const action of actions) {
     const approval = approvals.find((item) => item.approval_id === action.approval_id);
     if (approval) box.append(approvalCard(approval, { inAnswer: true }));
@@ -1150,6 +1205,7 @@ async function refreshPendingCount() {
 }
 
 function showView(name) {
+  $("workspace-section").textContent = { ask: "Analysis", approvals: "Approvals", audit: "Audit log" }[name];
   for (const link of document.querySelectorAll(".nav-link")) {
     if (link.dataset.view === name) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -1177,13 +1233,12 @@ async function loadApprovals() {
     clear(list).append(errorAlert(error, loadApprovals));
   }
   try {
-    const response = await fetch("/mock/email/outbox");
-    const emails = await response.json();
+    const emails = await api("/mock/email/outbox");
     if (!emails.length) { box.append(el("p", { className: "muted", text: "No emails sent yet." })); return; }
     box.append(dataTable(null, [{ label: "Sent" }, { label: "To" }, { label: "Subject" }, { label: "Message", mono: true }, { label: "Idempotency key", mono: true }],
       emails.map((email) => [timeText(email.sent_at), email.to.join(", "), email.subject, email.message_id, email.idempotency_key])));
-  } catch (_) {
-    box.append(el("p", { className: "muted", text: "The mock mail service did not respond." }));
+  } catch (error) {
+    box.append(errorAlert(error, loadApprovals));
   }
 }
 

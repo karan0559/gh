@@ -2,8 +2,7 @@
 
 It follows the analysis playbook and holds no knowledge of any finding. Which states and sellers it names comes only
 from earlier tool results, and every number in a template is copied from a result, so the verifier can check it.
-Descriptive rules (such as "most late orders were handed over on time, so the time was lost in transit") restate
-what a result shows; they never name a cause the data does not record.
+Descriptive rules report observed hand-over and transit measures using the population defined by the tool.
 """
 
 from __future__ import annotations
@@ -403,13 +402,11 @@ def _kpi_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
 
 
 def _stage_verdict(row: dict[str, Any]) -> str:
-    """What the hand-over split shows for one group's late orders. A description of the data, not a cause."""
+    """Describe recorded late hand-over among the late orders in one group."""
     share = row["late_orders_with_late_hand_over_pct"]
     if share is None:
-        return "it had no late orders"
-    if share >= 50:
-        return f"{fixed(share)}% of its late orders were handed over late, so most lost time at the seller stage"
-    return f"only {fixed(share)}% of its late orders were handed over late, so most lost time in transit"
+        return "no late orders were recorded"
+    return f"{fixed(share)}% of late orders had a recorded late hand-over at the seller stage"
 
 
 def _stage_findings(stage: ToolCall | None) -> list[Finding]:
@@ -422,9 +419,10 @@ def _stage_findings(stage: ToolCall | None) -> list[Finding]:
         name = _group_label(group_by, row["group"]) if group_by else "Overall"
         findings.append(
             Finding(
-                claim=f"{name}: {fixed(row['late_pct'])}% of single-seller delivered orders were late; "
-                f"{_stage_verdict(row)}. Average carrier leg {fixed(row['avg_carrier_leg_days'])} days against "
-                f"{fixed(row['avg_promised_days'])} promised days.",
+                claim=f"{name} had a {fixed(row['late_pct'])}% late rate among single-seller deliveries. "
+                f"For those deliveries, {_stage_verdict(row)}. "
+                f"Average carrier leg {fixed(row['avg_carrier_leg_days'])} days "
+                f"against {fixed(row['avg_promised_days'])} promised days.",
                 evidence=[stage.evidence_id],
             )
         )
@@ -558,11 +556,11 @@ def _stage_change_finding(entities: Entities, calls: Sequence[ToolCall]) -> Find
     if a["late_orders_with_late_hand_over_pct"] is None or b["late_orders_with_late_hand_over_pct"] is None:
         return None
     return Finding(
-        claim=f"Late orders handed over late by the seller: {fixed(a['late_orders_with_late_hand_over_pct'])}% in "
+        claim=f"Among single-seller deliveries, recorded late hand-over for late orders was "
+        f"{fixed(a['late_orders_with_late_hand_over_pct'])}% in "
         f"{entities.baseline.label} and {fixed(b['late_orders_with_late_hand_over_pct'])}% in {entities.target.label}. "
-        f"Average carrier leg: {fixed(a['avg_carrier_leg_days'])} and {fixed(b['avg_carrier_leg_days'])} days, against "
-        f"{fixed(a['avg_promised_days'])} and {fixed(b['avg_promised_days'])} promised days. "
-        f"In {entities.target.label}, {_stage_verdict(b).replace('its late orders', 'late orders')}.",
+        f"Average transit times were {fixed(a['avg_carrier_leg_days'])} and {fixed(b['avg_carrier_leg_days'])} days, "
+        f"against {fixed(a['avg_promised_days'])} and {fixed(b['avg_promised_days'])} promised days.",
         evidence=[before.evidence_id, after.evidence_id],
     )
 
@@ -584,8 +582,7 @@ def _root_cause_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | 
     elif stage and entities.target:
         after = _stage_for(calls, entities.target)
         assert after is not None and after.result is not None
-        verdict = _stage_verdict(after.result["total"]).replace("its late orders", "late orders")
-        summary += f" In {entities.target.label}, {verdict}."
+        summary += f" For single-seller deliveries in {entities.target.label}, {_stage_verdict(after.result['total'])}."
     return Draft(summary=f"{summary} {CAVEAT}"[: MAX_ANSWER_CHARS + len(CAVEAT)], findings=findings)
 
 
@@ -609,7 +606,7 @@ def _state_gap_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | N
         for row in rows:
             findings.append(
                 Finding(
-                    claim=f"{_state_label(row['group'])}: sellers handed over late on "
+                    claim=f"For single-seller deliveries to {_state_label(row['group'])}, sellers handed over late on "
                     f"{fixed(row['late_hand_over_pct'])}% of orders; the carrier leg averaged "
                     f"{fixed(row['avg_carrier_leg_days'])} days against "
                     f"{fixed(row['avg_promised_days'])} promised days, over an average distance of "
@@ -630,8 +627,8 @@ def _gap_stage_sentence(rows: list[dict[str, Any]]) -> str:
     leg_ratio = worst["avg_carrier_leg_days"] / best["avg_carrier_leg_days"] if best["avg_carrier_leg_days"] else 1.0
     if hand_over_gap < 2 and leg_ratio > 1.15:
         return (
-            f"Sellers hand over late about equally often for {worst['group']} and {best['group']}, but the carrier leg "
-            f"to {worst['group']} is longer, so the gap sits in transit."
+            f"In the single-seller sample, late hand-over rates were similar for {worst['group']} and "
+            f"{best['group']}. Average transit was longer to {worst['group']}."
         )
     return f"The difference between {worst['group']} and {best['group']} is not confined to one delivery stage."
 
