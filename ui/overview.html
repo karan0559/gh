@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore InsightPilot, a delivery operations workspace for investigating late orders, reviewing query evidence, and approving reports.">
+  <meta name="theme-color" content="#ffffff">
+  <title>InsightPilot | Delivery analysis</title>
+  <link rel="preload" href="/static/overview/host-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/overview/landing.css">
+  <script src="/static/overview/menu.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <p class="announcement">The Olist demo is live</p>
+    <div class="wrap header-layout">
+      <a class="wordmark" href="/overview">
+        <span class="wordmark-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>InsightPilot</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#product">Product</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#access">Access</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="header-actions">
+        <a href="https://github.com/karan0559/gh">GitHub</a>
+        <a class="button button-primary" href="/">Open workspace</a>
+      </div>
+      <details class="mobile-nav" id="mobile-menu">
+        <summary>Menu</summary>
+        <nav aria-label="Primary">
+          <a href="#product">Product</a>
+          <a href="#workflow">Workflow</a>
+          <a href="#access">Access</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/karan0559/gh">GitHub</a>
+          <a class="button button-primary" href="/">Open workspace</a>
+        </nav>
+      </details>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="wrap hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Find where deliveries<br class="desktop-break"> fell behind.</h1>
+        <p class="hero-intro">Ask about late orders, compare states and sellers, and inspect the query behind each finding.</p>
+        <div class="actions">
+          <a class="button button-primary" href="/">Open workspace</a>
+          <a class="button button-secondary" href="#workflow">See how it works</a>
+        </div>
+        <p class="trust">Uses public Olist marketplace data</p>
+      </div>
+      <figure class="browser-frame">
+        <div class="browser-chrome" aria-hidden="true"><i></i><i></i><i></i></div>
+        <picture>
+          <source media="(max-width: 510px)" srcset="/static/overview/workspace-comparison-mobile.webp" width="460" height="551">
+          <img src="/static/overview/workspace-comparison.webp" width="980" height="914" fetchpriority="high"
+            alt="InsightPilot workspace showing its evidence checks and a late-delivery rate of 8.69% in Q4 2017 and 12.88% in Q1 2018.">
+        </picture>
+      </figure>
+      <dl class="metrics">
+        <div><dt>Marketplace orders</dt><dd>99,441</dd></div>
+        <div><dt>Delivery metrics</dt><dd>12</dd></div>
+        <div><dt>Analysis window</dt><dd>20&nbsp;mo</dd></div>
+        <div><dt>Public smoke checks</dt><dd>22/22</dd></div>
+      </dl>
+    </section>
+
+    <section class="wrap technology" aria-labelledby="technology-title">
+      <h2 id="technology-title">Data and tools behind InsightPilot</h2>
+      <ul>
+        <li>Olist</li><li>LangGraph</li><li>FastAPI</li><li>SQLite</li><li>Groq</li><li>Docker</li>
+      </ul>
+    </section>
+
+    <section class="wrap section features" id="product" tabindex="-1" aria-labelledby="features-title">
+      <div class="section-heading center-heading">
+        <h2 id="features-title">From a delivery question to a reviewable answer</h2>
+        <p>Investigate a change, show where the numbers came from, and decide what to share.</p>
+      </div>
+
+      <article class="feature-row">
+        <div class="feature-copy">
+          <h3>Find where late orders are concentrated</h3>
+          <p>Ask in plain English. InsightPilot identifies the metric and period, then compares states, sellers, or delivery stages using defined measures.</p>
+          <a class="text-link" href="/?q=Why%20are%20deliveries%20to%20RJ%20late%20so%20much%20more%20often%20than%20deliveries%20to%20MG%3F&amp;llm=0">Open the state comparison</a>
+        </div>
+        <div class="feature-visual comparison-graphic">
+          <figure class="visual-panel">
+            <figcaption>Late-delivery rate by customer state</figcaption>
+            <p class="visual-meta">Delivered orders · Jan 2017 to Aug 2018</p>
+            <dl class="visual-bars">
+              <div class="bar-rj">
+                <dt>Rio de Janeiro</dt><dd>12.14%</dd>
+              </div>
+              <div class="bar-mg">
+                <dt>Minas Gerais</dt><dd>4.59%</dd>
+              </div>
+            </dl>
+            <p class="visual-meta">Scale 0–15%</p>
+          </figure>
+        </div>
+      </article>
+
+      <article class="feature-row feature-row-reverse">
+        <div class="feature-copy">
+          <h3>Follow a finding back to its query</h3>
+          <p>Open the result table, SQL, and parameters in the workspace. Automated checks match numbers, dates, and citations to the evidence so you can focus on what the result means.</p>
+          <a class="text-link" href="#workflow">See the evidence workflow</a>
+        </div>
+        <div class="feature-visual query-graphic">
+          <figure class="visual-panel">
+            <figcaption>Example evidence query</figcaption>
+            <pre><code>SELECT customer_state,
+       ROUND(100.0 * AVG(is_late), 2) AS late_rate
+FROM order_facts
+WHERE is_delivered = 1
+  AND purchase_date BETWEEN ? AND ?
+  AND customer_state IN (?, ?)
+GROUP BY customer_state</code></pre>
+            <p class="visual-meta query-parameters">2017-01-01, 2018-08-31, RJ, MG</p>
+          </figure>
+        </div>
+      </article>
+
+      <article class="feature-row">
+        <div class="feature-copy">
+          <h3>Keep report approvals with people</h3>
+          <p>An analyst can propose a report. A separate approver reviews the content and recipients, and InsightPilot records the decision and the mock delivery in the audit log.</p>
+          <a class="text-link" href="/?view=approvals">Open the approval queue</a>
+        </div>
+        <div class="feature-visual approval-graphic">
+          <figure class="visual-panel">
+            <figcaption>Example report approval</figcaption>
+            <p class="visual-meta">Q1 2018 late-delivery report</p>
+            <dl class="approval-fields">
+              <div><dt>Recipient</dt><dd>ops-leads@marketplace.example</dd></div>
+              <div><dt>Status</dt><dd>Waiting for approval</dd></div>
+            </dl>
+            <ol class="approval-flow">
+              <li>Analyst requests</li><li>Approver reviews</li><li>Audit records</li>
+            </ol>
+          </figure>
+        </div>
+      </article>
+    </section>
+
+    <section class="wrap section process" id="workflow" tabindex="-1" aria-labelledby="process-title">
+      <div class="section-heading">
+        <h2 id="process-title">How an analysis runs</h2>
+        <p>Follow the request from the first question to the decision to share.</p>
+      </div>
+      <ol class="steps">
+        <li>
+          <span class="step-number" aria-hidden="true">1</span>
+          <div><h3>Ask about a delivery problem</h3><p>Name the period, group, or metric you care about. InsightPilot asks for clarification when it needs more detail.</p></div>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">2</span>
+          <div><h3>Inspect the evidence</h3><p>Read the findings and follow their citations to the underlying tools, datasets, and queries.</p></div>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">3</span>
+          <div><h3>Decide what to share</h3><p>Propose a report if it’s useful. An approver checks the recipient and content before it reaches the mock outbox.</p></div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="wrap section scenarios" aria-labelledby="scenarios-title">
+      <div class="section-heading">
+        <h2 id="scenarios-title">What teams need from the same report</h2>
+        <p>Illustrative scenarios</p>
+      </div>
+      <div class="quote-grid">
+        <figure class="quote-feature">
+          <blockquote><p>When late deliveries spike, I want to see whether the increase is spread across states before I pull in a seller team.</p></blockquote>
+          <figcaption><span class="avatar" aria-hidden="true">OL</span>Operations lead</figcaption>
+        </figure>
+        <figure>
+          <blockquote><p>Give me the query and comparison periods so I can see where the number came from.</p></blockquote>
+          <figcaption><span class="avatar" aria-hidden="true">DA</span>Delivery analyst</figcaption>
+        </figure>
+        <figure>
+          <blockquote><p>Let me check the recipient and read the exact report before I approve it.</p></blockquote>
+          <figcaption><span class="avatar" aria-hidden="true">RA</span>Report approver</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap section access" id="access" tabindex="-1" aria-labelledby="access-title">
+      <div class="section-heading center-heading">
+        <h2 id="access-title">Choose how to run InsightPilot</h2>
+        <p>Compare the ways to explore a demo or run the open-source project.</p>
+      </div>
+      <div class="plan-grid">
+        <article class="plan">
+          <div class="plan-title"><h3>Local workspace</h3></div>
+          <p class="price">$0 <span>for the software</span></p>
+          <p>Run the workflow on your own computer.</p>
+          <a class="button button-secondary" href="https://github.com/karan0559/gh#run-it">View local setup</a>
+          <ul><li>Open-source code</li><li>Olist data setup</li><li>Fixed plan without an LLM key</li></ul>
+        </article>
+        <article class="plan plan-recommended">
+          <div class="plan-title"><h3>Hosted demo</h3><span class="recommended">Recommended</span></div>
+          <p class="price">$0 <span>for demo access</span></p>
+          <p>Use the running app with a project-issued role key.</p>
+          <a class="button button-primary" href="https://insightpilot-wory.onrender.com/">Open hosted workspace</a>
+          <ul><li>Olist data loaded</li><li>Analyst and approver roles</li><li>Evidence and approval walkthrough</li></ul>
+        </article>
+        <article class="plan">
+          <div class="plan-title"><h3>Team deployment</h3></div>
+          <p class="price">Custom</p>
+          <p>Self-host on infrastructure you choose and fund.</p>
+          <a class="button button-secondary" href="https://github.com/karan0559/gh/blob/master/docs/RUNBOOK.md">View deployment guide</a>
+          <ul><li>Docker container</li><li>Role key configuration</li><li>Persistent volume configuration</li></ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section faq" id="faq" tabindex="-1" aria-labelledby="faq-title">
+      <div class="section-heading">
+        <h2 id="faq-title">Before you open the workspace</h2>
+        <p>Access, data, and what to expect from an analysis.</p>
+      </div>
+      <div class="faq-list">
+        <details open><summary>Where do I get an access key?</summary><p>The hosted workspace uses project-issued keys. Use an analyst key for questions or an approver key for decisions and the audit log. The project owner can copy the service keys from the deployment dashboard.</p></details>
+        <details><summary>Which dataset does InsightPilot use?</summary><p>The demo uses the public Olist Brazilian E-Commerce dataset. Its analysis window runs from January 2017 through August 2018, and currency figures use Brazilian reais.</p></details>
+        <details><summary>What does an evidence check verify?</summary><p>It checks numbers, dates, and citations against the tool results. You can open the evidence to assess the interpretation and the limits of the data.</p></details>
+        <details><summary>Can I run it without an LLM key?</summary><p>Yes. The fixed plan uses the same governed tools. Leave the provider unconfigured locally, or switch off <strong>Use LLM</strong> in the workspace.</p></details>
+        <details><summary>What happens after an approver confirms a report?</summary><p>InsightPilot checks the recipient policy and records the permitted message in its mock outbox. The corresponding decision appears in the audit log.</p></details>
+        <details><summary>Can I deploy it myself?</summary><p>Yes. The repository includes a Docker image definition, a local Compose configuration, and a runbook for readiness, role keys, and storage.</p></details>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <div class="wrap closing-layout">
+        <h2 id="closing-title">Start with a delivery question.</h2>
+        <div class="actions">
+          <a class="button button-light" href="/">Open workspace</a>
+          <a class="button button-inverse" href="#workflow">Review the workflow</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-layout">
+        <div class="footer-project">
+          <a class="wordmark" href="/overview">
+            <span class="wordmark-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>InsightPilot</span>
+          </a>
+          <p>An Incedo North Stars mini-project for investigating marketplace delivery performance.</p>
+        </div>
+        <nav aria-label="Product links">
+          <h2>Product</h2>
+          <a href="/">Workspace</a><a href="#product">Features</a><a href="#workflow">Workflow</a>
+        </nav>
+        <nav aria-label="Project links">
+          <h2>Project</h2>
+          <a href="#access">Access options</a><a href="https://github.com/karan0559/gh#run-it">Local setup</a><a href="https://github.com/karan0559/gh/blob/master/docs/RUNBOOK.md">Runbook</a>
+        </nav>
+        <nav aria-label="Resource links">
+          <h2>Resources</h2>
+          <a href="#faq">FAQ</a><a href="/docs">API reference</a><a href="https://github.com/karan0559/gh/tree/master/eval/results">Evaluation</a>
+        </nav>
+      </div>
+      <div class="footer-end">
+        <div><p>© 2026 InsightPilot project</p><p>Software under MIT. Olist data under CC BY-NC-SA 4.0.</p></div>
+        <nav aria-label="Community links">
+          <a href="https://github.com/karan0559/gh">GitHub</a>
+          <a href="https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce">Kaggle</a>
+        </nav>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
