@@ -8,11 +8,17 @@ data, returns findings with query evidence, and requests human approval before s
 
 **Incedo North Stars mini-project · Agentic AI workflow**
 
-**Deployment status (25 Nov 2026).** The local Docker build passed all 22 smoke checks with 99,441 real orders. A
-pending approval survived container replacement on a named volume and produced one mock email after approval.
-The [public Render service](https://insightpilot-wory.onrender.com)
-still reports the previous synthetic dataset through [its configuration endpoint](https://insightpilot-wory.onrender.com/v1/config).
-Use the local Olist build for the current demo until Render is redeployed and passes the smoke test below.
+Visitors can choose **Start as analyst** or **Start as approver** in the public demo. Their browser remembers the
+role for seven days. Demo analyses use the fixed plan and each browser has its own approvals, mock outbox, and
+audit records. **Use a workspace key** opens the separate private workspace. Set `INSIGHTPILOT_PUBLIC_DEMO=false`
+to disable public sessions. Deployments with ephemeral storage can lose in-progress demo work on restart.
+
+The **Try a live comparison** link on `/overview` opens `/try`, a key-free way to compare late-delivery rates by
+quarter and state using the same data tools as the workspace.
+
+**Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
+[public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
+A pending approval survived local container replacement on a named volume and produced one mock email after approval.
 
 ![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
 
@@ -31,7 +37,7 @@ Use the local Olist build for the current demo until Render is redeployed and pa
 | Keep a human in the loop | The analyst proposes, the approver decides, and the decision is audited. SQLite checkpoints support restart recovery where storage persists. [Approval and audit API](api/app.py) |
 | Check hallucinations | Automated checks match numbers, dates and citations to evidence. A failed check triggers a redraft when possible and blocks report sharing until it passes. [Verifier](agent/verify.py) |
 | Evaluate and handle failures | An independent SQL reference, a fixed-plan baseline, a live-model sample and fault injection measure performance. Typed failures, bounded retries and a fixed plan handle outages. [Evaluation report](eval/results/summary.md) |
-| Deploy as a production-ready service | FastAPI, Docker, readiness, CI and an operations runbook are present. A verified Olist cloud deploy and durable production state remain open. [Runbook](docs/RUNBOOK.md) |
+| Deploy as a production-ready service | FastAPI, Docker, readiness checks, CI and the operations runbook support the verified Olist cloud deployment. Durable hosted state is still pending. [Runbook](docs/RUNBOOK.md) |
 
 ## The data and the problem
 

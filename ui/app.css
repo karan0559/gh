@@ -345,6 +345,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 dialog form { display: flex; flex-direction: column; gap: var(--s3); }
 dialog .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s2); }
 .field-error { color: var(--danger); font-size: var(--fs-label); }
+.access-status { position: fixed; top: calc(var(--topbar) + var(--s2)); right: var(--s4); z-index: 11; padding: var(--s2) var(--s3); background: var(--surface); border: 1px solid var(--danger); border-radius: var(--radius); }
+.demo-choices { display: grid; gap: var(--s2); }
+.access-choice { display: grid; gap: var(--s1); padding: var(--s3); text-align: left; color: var(--text); border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.access-choice:hover { border-color: var(--accent); background: var(--accent-weak); }
+.access-choice span { color: var(--text-2); }
+.access-choice:disabled { opacity: 0.65; cursor: wait; }
 
 @media (max-width: 1080px) {
   .analysis-grid { grid-template-columns: minmax(0, 1fr) 196px; }

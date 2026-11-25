@@ -7,8 +7,8 @@
 - ``/health`` says the process is alive. ``/ready`` checks its dependencies.
 - ``/api/...`` is an older alias of ``/v1/...``, kept so existing clients and a not-yet-redeployed service still match.
 
-Two API keys, analyst and approver, come from environment variables. If they are not set, demo keys are used and
-``/v1/config`` says so. That is fine on a laptop. On Render, startup refuses it.
+The private workspace uses analyst and approver keys from environment variables. Local installs can use preset
+keys. Hosted visitors can also start browser-scoped demo sessions using either demo role.
 """
 
 from __future__ import annotations
@@ -21,12 +21,13 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -34,6 +35,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from agent.graph import AgentDeps, RunRecord, resume_question, stream_question
 from agent.llm import LLMError, LLMProvider, describe_provider, provider_from_env
+from agent.registry import execute_tool
 from agent.run import new_request_id
 from agent.store import AppStore, DecisionError
 from api.middleware import BodyLimitMiddleware, ObservabilityMiddleware, OriginGuardMiddleware
@@ -48,17 +50,22 @@ from api.observability import (
     request_context,
 )
 from api.ratelimit import RateLimiter
+from api.visitor import DEMO_COOKIE, DEMO_SESSION_AGE, Access, DemoSessions, Role
 from enterprise_mock.app import create_mock_app
 from tools.dataset import ATTRIBUTION, DATA_END, DATA_START, DATASET_NAME, LICENSE, SOURCE_URL
 from tools.db import open_readonly_database
 from tools.email import CircuitBreaker, SendEmailArgs, policy_problems, send_report_email
+from tools.metrics import ComparisonRequest, ComparisonResult, MetricFilters, Period
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 MAX_QUESTION_CHARS = 500
 WORKERS = 1  # one worker keeps free-tier LLM runs from competing for the same per-minute token limit
 FAST_WORKERS = 2  # fixed-plan runs and approval resumes use no LLM, so they never wait behind an LLM run
 DEMO_KEYS = {"analyst": "analyst-demo", "approver": "approver-demo"}
-Role = Literal["analyst", "approver"]
+DEMO_JOBS_PER_MINUTE = 8
+DEMO_JOBS_PENDING = 4
+DemoQuarter = Literal["2017Q3", "2017Q4", "2018Q1", "2018Q2"]
+DemoState = Literal["SP", "RJ", "MG", "PR", "BA"]
 
 EXAMPLES: list[dict[str, str]] = [
     {"group": "Root cause", "question": "Why did the late-delivery rate rise in Q1 2018?"},
@@ -109,12 +116,17 @@ class LoginRequest(BaseModel):
     key: str = Field(min_length=1, max_length=200)
 
 
+class DemoLogin(BaseModel):
+    role: Role
+
+
 class Settings(BaseModel):
     db_path: Path
     app_db: Path
     checkpoint_db: Path
     keys: dict[str, str]
     demo_keys: bool
+    public_demo: bool = True
     public_url: str
     rate_limit_per_minute: int = Field(default=240, gt=0)  # the page polls once a second while a run is going
     run_limit_per_minute: int = Field(default=10, gt=0)  # new runs are what spend LLM tokens
@@ -141,6 +153,7 @@ def settings_from_env() -> Settings:
 
 def _optional_settings(env: Mapping[str, str]) -> dict[str, Any]:
     names = {
+        "public_demo": "INSIGHTPILOT_PUBLIC_DEMO",
         "rate_limit_per_minute": "INSIGHTPILOT_RATE_LIMIT_PER_MINUTE",
         "run_limit_per_minute": "INSIGHTPILOT_RUN_LIMIT_PER_MINUTE",
         "max_body_bytes": "INSIGHTPILOT_MAX_BODY_BYTES",
@@ -258,9 +271,12 @@ def create_app(
     breaker = CircuitBreaker()
     executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent-llm")
     fast_executor = ThreadPoolExecutor(max_workers=FAST_WORKERS, thread_name_prefix="agent-fast")
+    demo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-demo")
+    demo_slots = threading.BoundedSemaphore(DEMO_JOBS_PENDING)
     llm_queue: list[str] = []  # LLM runs accepted but not started yet, oldest first
     queue_lock = threading.Lock()
     roles_by_key = {key: role for role, key in settings.keys.items()}
+    sessions = DemoSessions(settings.keys, settings.demo_keys)
     limiter = RateLimiter()
     router = APIRouter()
     mock_service_key = secrets.token_urlsafe(32)
@@ -357,17 +373,52 @@ def create_app(
             except Exception as error:  # noqa: BLE001
                 fail(request_id, error)
 
-    def role_of(x_api_key: str | None = Header(default=None)) -> Role:
-        role = roles_by_key.get(x_api_key or "")
-        if role is None:
-            raise HTTPException(401, "Missing or unknown API key. Send it in the X-API-Key header.")
-        limiter.check(f"all:{role}", settings.rate_limit_per_minute)
-        return role  # type: ignore[return-value]
+    def visitor(request: Request) -> Access | None:
+        return sessions.read(request.cookies.get(DEMO_COOKIE, "")) if settings.public_demo else None
 
-    def approver_only(role: Role = Depends(role_of)) -> Role:
-        if role != "approver":
+    def workspace_access(request: Request, response: Response, x_api_key: str | None = Header(default=None)) -> Access:
+        response.headers["Cache-Control"] = "no-store"
+        if x_api_key is not None:
+            role = roles_by_key.get(x_api_key)
+            if role in ("analyst", "approver"):
+                limiter.check(f"all:{role}", settings.rate_limit_per_minute)
+                return Access(cast(Role, role))
+        elif access := visitor(request):
+            limiter.check("demo:requests", settings.rate_limit_per_minute)
+            return access
+        raise HTTPException(401, "Join the demo or enter a workspace API key.")
+
+    def approver_only(access: Access = Depends(workspace_access)) -> Access:
+        if access.role != "approver":
+            raise HTTPException(403, "Only an approver can do this.")
+        return access
+
+    def private_access(access: Access = Depends(workspace_access)) -> Access:
+        if access.demo_id is not None:
+            raise HTTPException(403, "A workspace API key is required.")
+        return access
+
+    def private_approver(access: Access = Depends(private_access)) -> None:
+        if access.role != "approver":
             raise HTTPException(403, "Only the approver key can do this.")
-        return role
+
+    def own_request(request_id: str, access: Access) -> dict[str, Any]:
+        job = store.get_request(request_id)
+        if job is None or job.pop("demo_id") != access.demo_id:
+            raise HTTPException(404, "Unknown request ID.")
+        return job
+
+    def reserve_demo_job(access: Access) -> bool:
+        if access.demo_id is None:
+            return False
+        limiter.check(f"demo:jobs:{access.demo_id}", 4)
+        limiter.check("demo:jobs", DEMO_JOBS_PER_MINUTE)
+        if not demo_slots.acquire(blocking=False):
+            raise HTTPException(429, "The public demo is busy. Try again shortly.", {"Retry-After": "15"})
+        return True
+
+    def queue_demo_job(task: Callable[..., None], *args: Any) -> None:
+        demo_executor.submit(task, *args).add_done_callback(lambda _: demo_slots.release())
 
     def require_mock_sender(x_mock_service_key: str = Header(default="")) -> None:
         if not secrets.compare_digest(x_mock_service_key.encode(), mock_service_key.encode()):
@@ -394,7 +445,9 @@ def create_app(
         return {"status": "ok", "database": settings.db_path.is_file(), "circuit": breaker.state}
 
     @router.get("/config")
-    def config() -> dict[str, Any]:
+    def config(request: Request, response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        access = visitor(request)
         return {
             "llm_available": provider is not None,
             "provider": provider_text,
@@ -404,6 +457,8 @@ def create_app(
             "data_source": {"name": DATASET_NAME, "license": LICENSE, "url": SOURCE_URL},
             "examples": EXAMPLES,
             "demo_keys": DEMO_KEYS if settings.demo_keys else None,
+            "public_demo": settings.public_demo,
+            "demo_role": access.role if access else None,
         }
 
     @router.post("/login")
@@ -413,30 +468,92 @@ def create_app(
             raise HTTPException(401, "Unknown key.")
         return {"role": role}
 
+    @router.post("/demo/session")
+    def start_demo(body: DemoLogin, request: Request, response: Response) -> dict[str, str]:
+        if not settings.public_demo:
+            raise HTTPException(404, "The public demo is unavailable.")
+        current = visitor(request)
+        if current is None:
+            limiter.check("demo:new_sessions", 30)
+        response.headers["Cache-Control"] = "no-store"
+        response.set_cookie(
+            DEMO_COOKIE,
+            sessions.issue(body.role, current),
+            max_age=DEMO_SESSION_AGE,
+            secure=request.url.scheme == "https" or bool(os.environ.get("RENDER")),
+            httponly=True,
+            samesite="strict",
+        )
+        return {"role": body.role}
+
+    @router.delete("/demo/session")
+    def end_demo(request: Request, response: Response) -> dict[str, bool]:
+        response.headers["Cache-Control"] = "no-store"
+        response.delete_cookie(
+            DEMO_COOKIE,
+            secure=request.url.scheme == "https" or bool(os.environ.get("RENDER")),
+            httponly=True,
+            samesite="strict",
+        )
+        return {"signed_out": True}
+
+    @lru_cache(maxsize=36)
+    def run_demo_comparison(earlier: DemoQuarter, later: DemoQuarter, state: DemoState | None) -> ComparisonResult:
+        limiter.check("demo:comparison_queries", 40)
+        comparison = ComparisonRequest(
+            metric="late_delivery_rate",
+            period_a=Period.quarter(int(earlier[:4]), int(earlier[-1])),
+            period_b=Period.quarter(int(later[:4]), int(later[-1])),
+            filters=MetricFilters(customer_state=state),
+        )
+        call = execute_tool(settings.db_path, "compare_periods", comparison.model_dump(mode="json"))
+        if not call.ok:
+            raise HTTPException(503, "Delivery data is temporarily unavailable.")
+        return ComparisonResult.model_validate(call.result)
+
+    @router.get("/demo/late-deliveries")
+    def demo_comparison(
+        earlier: DemoQuarter = "2017Q4", later: DemoQuarter = "2018Q1", state: DemoState | None = None
+    ) -> ComparisonResult:
+        if not settings.public_demo:
+            raise HTTPException(404, "The public demo is unavailable.")
+        if earlier >= later:
+            raise HTTPException(422, "Choose a later quarter that follows the earlier quarter.")
+        limiter.check("demo:comparison_requests", 120)
+        return run_demo_comparison(earlier, later, state)
+
     @router.post("/requests", status_code=202)
-    def ask(body: AskRequest, role: Role = Depends(role_of)) -> dict[str, str]:
+    def ask(body: AskRequest, access: Access = Depends(workspace_access)) -> dict[str, str]:
         if not settings.db_path.is_file():
             raise HTTPException(503, f"{settings.db_path} does not exist. Run: python scripts/load_real_data.py")
-        limiter.check(f"run:{role}", settings.run_limit_per_minute)
-        chosen = provider if body.use_llm else None
+        if access.demo_id is None:
+            limiter.check(f"run:{access.role}", settings.run_limit_per_minute)
+        chosen = provider if body.use_llm and access.demo_id is None else None
+        mode = "llm" if chosen else "fixed_plan"
         request_id = new_request_id()
         bind_request_id(request_id)
         question = body.question.strip()
-        store.create_request(request_id, question, "llm" if chosen else "fixed_plan", role)
-        store.audit(role, "request_created", request_id, detail={"question": question})
-        if chosen:
-            with queue_lock:
-                llm_queue.append(request_id)
-            executor.submit(run_new, request_id, question, chosen, role)
-        else:
-            fast_executor.submit(run_new, request_id, question, chosen, role)
-        return {"request_id": request_id, "mode": "llm" if chosen else "fixed_plan"}
+        demo_job = reserve_demo_job(access)
+        try:
+            store.create_request(request_id, question, mode, access.role, access.demo_id)
+            store.audit(access.role, "request_created", request_id, detail={"question": question})
+            if demo_job:
+                queue_demo_job(run_new, request_id, question, None, access.role)
+            elif chosen:
+                with queue_lock:
+                    llm_queue.append(request_id)
+                executor.submit(run_new, request_id, question, chosen, access.role)
+            else:
+                fast_executor.submit(run_new, request_id, question, None, access.role)
+        except Exception:
+            if demo_job:
+                demo_slots.release()
+            raise
+        return {"request_id": request_id, "mode": mode}
 
     @router.get("/requests/{request_id}")
-    def status(request_id: str, role: Role = Depends(role_of)) -> dict[str, Any]:
-        job = store.get_request(request_id)
-        if job is None:
-            raise HTTPException(404, "Unknown request ID.")
+    def status(request_id: str, access: Access = Depends(workspace_access)) -> dict[str, Any]:
+        job = own_request(request_id, access)
         bind_request_id(request_id)
         metrics = store.get_metrics(request_id)
         if metrics:
@@ -447,23 +564,25 @@ def create_app(
         return {**job, "elapsed_seconds": _elapsed(job), "metrics": metrics, "queue_position": waiting}
 
     @router.get("/stats")
-    def stats(role: Role = Depends(role_of)) -> dict[str, Any]:
-        summary = summarise_metrics(store.all_metrics())
+    def stats(access: Access = Depends(workspace_access)) -> dict[str, Any]:
+        summary = summarise_metrics(store.all_metrics(demo_id=access.demo_id))
         return {**summary, "cost_formula": cost_formula(settings.price_in_per_mtok, settings.price_out_per_mtok)}
 
     @router.get("/approvals")
     def approvals(
-        status: Literal["pending", "approved", "rejected"] | None = None, role: Role = Depends(role_of)
+        status: Literal["pending", "approved", "rejected"] | None = None,
+        access: Access = Depends(workspace_access),
     ) -> list[dict[str, Any]]:
-        return [approval.model_dump() for approval in store.list_approvals(status)]
+        return [approval.model_dump() for approval in store.list_approvals(status, demo_id=access.demo_id)]
 
     @router.post("/approvals/{approval_id}")
-    def decide(approval_id: str, body: DecisionRequest, role: Role = Depends(approver_only)) -> dict[str, Any]:
+    def decide(approval_id: str, body: DecisionRequest, access: Access = Depends(approver_only)) -> dict[str, Any]:
         approval = store.get_approval(approval_id)
-        if approval is None:
+        job = store.get_request(approval.request_id) if approval else None
+        if approval is None or job is None or job["demo_id"] != access.demo_id:
             raise HTTPException(404, "Unknown approval.")
         bind_request_id(approval.request_id)
-        if approval.requested_by == role:
+        if approval.requested_by == access.role:
             raise HTTPException(403, "You cannot approve a request you made yourself.")
         edited = None
         if body.action == "edit":
@@ -471,21 +590,35 @@ def create_app(
                 edited = SendEmailArgs.model_validate(body.args or {}).model_dump()
             except ValidationError as error:
                 raise HTTPException(422, f"Edited arguments are invalid: {error.errors()[0]['msg']}") from error
+        demo_job = reserve_demo_job(access)
         try:
-            decided = store.decide(approval_id, body.action, role, edited, body.reason)
-        except DecisionError as error:
-            raise HTTPException(409, str(error)) from error
-        detail: dict[str, Any] = {"reason": body.reason, "edited": edited is not None}
-        if decided.final_args:
-            detail["policy"] = policy_problems(decided.final_args["to"])
-        store.audit(role, f"approval_{decided.status}", decided.request_id, approval_id, detail)
-        store.update_request(decided.request_id, status="running")
-        fast_executor.submit(run_resume, decided.request_id, {"action": body.action, "decided_by": role}, role)
+            try:
+                decided = store.decide(approval_id, body.action, access.role, edited, body.reason)
+            except DecisionError as error:
+                raise HTTPException(409, str(error)) from error
+            detail: dict[str, Any] = {"reason": body.reason, "edited": edited is not None}
+            if decided.final_args:
+                detail["policy"] = policy_problems(decided.final_args["to"])
+            store.audit(access.role, f"approval_{decided.status}", decided.request_id, approval_id, detail)
+            store.update_request(decided.request_id, status="running")
+            decision = {"action": body.action, "decided_by": access.role}
+            if demo_job:
+                queue_demo_job(run_resume, decided.request_id, decision, access.role)
+            else:
+                fast_executor.submit(run_resume, decided.request_id, decision, access.role)
+        except Exception:
+            if demo_job:
+                demo_slots.release()
+            raise
         return decided.model_dump()
 
     @router.get("/audit")
-    def audit(request_id: str | None = None, role: Role = Depends(approver_only)) -> list[dict[str, Any]]:
-        return store.list_audit(request_id=request_id)
+    def audit(request_id: str | None = None, access: Access = Depends(approver_only)) -> list[dict[str, Any]]:
+        return store.list_audit(request_id=request_id, demo_id=access.demo_id)
+
+    @router.get("/outbox")
+    def outbox(access: Access = Depends(workspace_access)) -> list[dict[str, Any]]:
+        return store.list_emails(demo_id=access.demo_id)
 
     app.include_router(router, prefix="/v1")
     app.include_router(router, prefix="/api", include_in_schema=False)
@@ -498,14 +631,20 @@ def create_app(
     def overview() -> FileResponse:
         return FileResponse(UI_DIR / "overview.html")
 
+    @app.get("/try", include_in_schema=False)
+    def try_comparison() -> FileResponse:
+        if not settings.public_demo:
+            raise HTTPException(404, "The public demo is unavailable.")
+        return FileResponse(UI_DIR / "try.html")
+
     app.mount(
         "/mock",
         create_mock_app(
             store,
             seed=int(os.environ.get("MOCK_SEED", "0")) or None,
             send_dependencies=[Depends(require_mock_sender)],
-            outbox_dependencies=[Depends(role_of)],
-            config_dependencies=[Depends(approver_only)],
+            outbox_dependencies=[Depends(private_access)],
+            config_dependencies=[Depends(private_approver)],
         ),
     )
     app.mount("/static", StaticFiles(directory=UI_DIR), name="static")

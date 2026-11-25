@@ -19,13 +19,15 @@ ANALYST = {"X-API-Key": DEMO_KEYS["analyst"]}
 APPROVER = {"X-API-Key": DEMO_KEYS["approver"]}
 
 
-def q1_2018_late_rate(db: Path) -> str:
-    """The expected figure, from raw SQL over the raw orders table rather than the tools."""
+def q1_2018_late_rate(db: Path, state: str | None = None) -> str:
+    """Calculate the expected figure directly from raw orders and customers."""
     connection = sqlite3.connect(db)
     delivered, late = connection.execute(
         "SELECT COUNT(*), SUM(date(order_delivered_customer_date) > date(order_estimated_delivery_date)) FROM orders"
         " WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"
         " AND date(order_purchase_timestamp) BETWEEN '2018-01-01' AND '2018-03-31'"
+        " AND (? IS NULL OR customer_id IN (SELECT customer_id FROM customers WHERE customer_state = ?))",
+        (state, state),
     ).fetchone()
     connection.close()
     return f"{100 * late / delivered:.2f}%"
@@ -54,10 +56,17 @@ def client(tmp_path, olist_db_path) -> TestClient:
     return make_client(tmp_path, olist_db_path)
 
 
-def wait_for(client: TestClient, request_id: str, until: tuple[str, ...] = ("done", "error", "awaiting_approval")):
+def wait_for(
+    client: TestClient,
+    request_id: str,
+    until: tuple[str, ...] = ("done", "error", "awaiting_approval"),
+    headers=ANALYST,
+):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        job = client.get(f"/api/requests/{request_id}", headers=ANALYST).json()
+        result = client.get(f"/api/requests/{request_id}", headers=headers)
+        result.raise_for_status()
+        job = result.json()
         if job["status"] in until:
             return job
         time.sleep(0.2)
@@ -103,6 +112,79 @@ def test_requests_need_a_known_key(client):
 def test_login_reports_the_role(client):
     assert client.post("/api/login", json={"key": DEMO_KEYS["approver"]}).json() == {"role": "approver"}
     assert client.post("/api/login", json={"key": "wrong"}).status_code == 401
+
+
+def test_public_comparison_recomputes_the_rate_when_a_visitor_selects_a_state(client, olist_db_path):
+    overall = client.get("/v1/demo/late-deliveries").json()
+    filtered = client.get("/v1/demo/late-deliveries", params={"state": "RJ"})
+    assert filtered.status_code == 200 and "set-cookie" not in filtered.headers
+    comparison = filtered.json()
+    assert f"{overall['total']['value_b']:.2f}%" == q1_2018_late_rate(olist_db_path)
+    assert f"{comparison['total']['value_b']:.2f}%" == q1_2018_late_rate(olist_db_path, "RJ")
+    assert overall["total"]["delivered_b"] > comparison["total"]["delivered_b"]
+    assert comparison["params_b"] == ["2018-01-01", "2018-03-31", "RJ"]
+    assert "SELECT" in comparison["sql"]
+    assert client.get("/v1/demo/late-deliveries", params={"earlier": "2018Q2", "later": "2017Q4"}).status_code == 422
+
+
+def test_public_demo_keeps_each_browser_and_the_private_workspace_isolated(client):
+    base = "https://testserver"
+    visitor = TestClient(client.app, base_url=base)
+    other = TestClient(client.app, base_url=base)
+    private_action = pending_action(ask(client, SHARE_INSIDE))
+    opened = visitor.post("/v1/demo/session", json={"role": "analyst"})
+    assert opened.json() == {"role": "analyst"}
+    flags = opened.headers["set-cookie"].lower()
+    assert "httponly" in flags and "secure" in flags and "samesite=strict" in flags and "max-age=604800" in flags
+    assert visitor.get("/v1/config").json()["demo_role"] == "analyst"
+    assert visitor.get("/v1/approvals").json() == []
+    assert visitor.get("/v1/audit").status_code == 403
+
+    accepted = visitor.post("/v1/requests", json={"question": SHARE_INSIDE, "use_llm": True})
+    assert accepted.status_code == 202 and accepted.json()["mode"] == "fixed_plan"
+    request_id = accepted.json()["request_id"]
+    action = pending_action(wait_for(visitor, request_id, ("awaiting_approval",), headers={}))
+    assert visitor.post(f"/v1/approvals/{action['approval_id']}", json={"action": "approve"}).status_code == 403
+    assert client.get(f"/v1/requests/{request_id}", headers=APPROVER).status_code == 404
+
+    assert other.post("/v1/demo/session", json={"role": "approver"}).status_code == 200
+    assert other.get(f"/v1/requests/{request_id}").status_code == 404
+    assert other.get("/v1/approvals").json() == []
+    assert other.post(f"/v1/approvals/{action['approval_id']}", json={"action": "approve"}).status_code == 404
+
+    assert visitor.post("/v1/demo/session", json={"role": "approver"}).json() == {"role": "approver"}
+    assert visitor.get("/v1/config").json()["demo_role"] == "approver"
+    assert len(visitor.get("/v1/approvals").json()) == 1
+    assert visitor.post(f"/v1/approvals/{private_action['approval_id']}", json={"action": "approve"}).status_code == 404
+    assert visitor.post(f"/v1/approvals/{action['approval_id']}", json={"action": "approve"}).status_code == 200
+    finished = wait_for(visitor, request_id, ("done",), headers={})
+    assert finished["result"]["response"]["actions"][0]["status"] == "sent"
+    assert len(visitor.get("/v1/outbox").json()) == 1
+    assert other.get("/v1/outbox").json() == outbox(client) == []
+    assert visitor.get("/mock/config").status_code == 403
+    assert {row["request_id"] for row in visitor.get("/v1/audit").json()} == {request_id}
+
+    assert visitor.delete("/v1/demo/session").status_code == 200
+    assert visitor.get("/v1/config").json()["demo_role"] is None
+    assert visitor.get(f"/v1/requests/{request_id}").status_code == 401
+
+
+def test_public_demo_cookie_survives_app_restart_with_the_same_private_keys(tmp_path, olist_db_path):
+    settings = settings_for(tmp_path, olist_db_path).model_copy(
+        update={"keys": {"analyst": "test-private-analyst", "approver": "test-private-approver"}, "demo_keys": False}
+    )
+    first = TestClient(create_app(settings, load_env=False))
+    assert first.post("/v1/demo/session", json={"role": "approver"}).status_code == 200
+    second = TestClient(create_app(settings, load_env=False), cookies=first.cookies)
+    assert second.get("/v1/config").json()["demo_role"] == "approver"
+    assert second.get("/v1/audit").status_code == 200
+
+    disabled = TestClient(
+        create_app(settings.model_copy(update={"public_demo": False}), load_env=False), cookies=first.cookies
+    )
+    assert disabled.get("/v1/config").json()["demo_role"] is None
+    assert disabled.get("/v1/audit").status_code == 401
+    assert disabled.post("/v1/demo/session", json={"role": "analyst"}).status_code == 404
 
 
 def test_mock_routes_enforce_their_access_boundaries(client):

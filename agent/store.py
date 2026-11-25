@@ -27,7 +27,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
     request_id TEXT PRIMARY KEY, question TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, elapsed_seconds REAL,
-    trace_json TEXT NOT NULL DEFAULT '[]', result_json TEXT, error TEXT, requested_by TEXT NOT NULL
+    trace_json TEXT NOT NULL DEFAULT '[]', result_json TEXT, error TEXT, requested_by TEXT NOT NULL,
+    demo_id TEXT
 );
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, tool TEXT NOT NULL,
@@ -89,6 +90,11 @@ class AppStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(SCHEMA)
+            connection.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(requests)")}
+            if "demo_id" not in columns:
+                connection.execute("ALTER TABLE requests ADD COLUMN demo_id TEXT")
+            connection.execute("CREATE INDEX IF NOT EXISTS requests_demo_id ON requests (demo_id)")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -102,13 +108,16 @@ class AppStore:
 
     # Requests
 
-    def create_request(self, request_id: str, question: str, mode: str, requested_by: str) -> None:
+    def create_request(
+        self, request_id: str, question: str, mode: str, requested_by: str, demo_id: str | None = None
+    ) -> None:
         stamp = now()
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO requests (request_id, question, mode, status, created_at, updated_at, requested_by) "
-                "VALUES (?, ?, ?, 'running', ?, ?, ?)",
-                (request_id, question, mode, stamp, stamp, requested_by),
+                "INSERT INTO requests (request_id, question, mode, status, created_at, updated_at, "
+                "requested_by, demo_id) "
+                "VALUES (?, ?, ?, 'running', ?, ?, ?, ?)",
+                (request_id, question, mode, stamp, stamp, requested_by, demo_id),
             )
 
     def update_request(self, request_id: str, **fields: Any) -> None:
@@ -142,6 +151,7 @@ class AppStore:
             "error": row["error"],
             "requested_by": row["requested_by"],
             "created_at": row["created_at"],
+            "demo_id": row["demo_id"],
         }
 
     def mark_unfinished_as_interrupted(self) -> int:
@@ -184,13 +194,13 @@ class AppStore:
             row = connection.execute("SELECT * FROM approvals WHERE approval_id = ?", (approval_id,)).fetchone()
         return _approval(row) if row else None
 
-    def list_approvals(self, status: ApprovalStatus | None = None) -> list[Approval]:
-        query = "SELECT * FROM approvals"
-        params: tuple[str, ...] = ()
+    def list_approvals(self, status: ApprovalStatus | None = None, *, demo_id: str | None = None) -> list[Approval]:
+        query = "SELECT a.* FROM approvals a LEFT JOIN requests r ON r.request_id = a.request_id WHERE r.demo_id IS ?"
+        params: tuple[str | None, ...] = (demo_id,)
         if status:
-            query, params = f"{query} WHERE status = ?", (status,)
+            query, params = f"{query} AND a.status = ?", (demo_id, status)
         with self._connect() as connection:
-            rows = connection.execute(f"{query} ORDER BY created_at DESC, approval_id", params).fetchall()
+            rows = connection.execute(f"{query} ORDER BY a.created_at DESC, a.approval_id", params).fetchall()
         return [_approval(row) for row in rows]
 
     def decide(
@@ -253,10 +263,13 @@ class AppStore:
                 (now(), actor, event, request_id, approval_id, json.dumps(detail or {}, ensure_ascii=False)),
             )
 
-    def list_audit(self, limit: int = 200, request_id: str | None = None) -> list[dict[str, Any]]:
-        query, params = "SELECT * FROM audit", []
+    def list_audit(
+        self, limit: int = 200, request_id: str | None = None, *, demo_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        query = "SELECT a.* FROM audit a LEFT JOIN requests r ON r.request_id = a.request_id WHERE r.demo_id IS ?"
+        params = [demo_id]
         if request_id:
-            query += " WHERE request_id = ?"
+            query += " AND a.request_id = ?"
             params.append(request_id)
         with self._connect() as connection:
             rows = connection.execute(f"{query} ORDER BY audit_id DESC LIMIT ?", (*params, limit)).fetchall()
@@ -278,9 +291,14 @@ class AppStore:
             row = connection.execute("SELECT * FROM request_metrics WHERE request_id = ?", (request_id,)).fetchone()
         return dict(row) if row else None
 
-    def all_metrics(self) -> list[dict[str, Any]]:
+    def all_metrics(self, *, demo_id: str | None = None) -> list[dict[str, Any]]:
         with self._connect() as connection:
-            return [dict(row) for row in connection.execute("SELECT * FROM request_metrics").fetchall()]
+            rows = connection.execute(
+                "SELECT m.* FROM request_metrics m LEFT JOIN requests r ON r.request_id = m.request_id "
+                "WHERE r.demo_id IS ?",
+                (demo_id,),
+            )
+            return [dict(row) for row in rows]
 
     def is_writable(self) -> bool:
         """True if a write transaction can start. It is rolled back, so nothing changes."""
@@ -309,9 +327,13 @@ class AppStore:
             )
             return message_id, False
 
-    def list_emails(self) -> list[dict[str, Any]]:
+    def list_emails(self, *, demo_id: str | None = None) -> list[dict[str, Any]]:
         with self._connect() as connection:
-            rows = connection.execute("SELECT * FROM mock_emails ORDER BY sent_at DESC").fetchall()
+            rows = connection.execute(
+                "SELECT m.* FROM mock_emails m LEFT JOIN approvals a ON a.approval_id = m.idempotency_key "
+                "LEFT JOIN requests r ON r.request_id = a.request_id WHERE r.demo_id IS ? ORDER BY m.sent_at DESC",
+                (demo_id,),
+            ).fetchall()
         return [{**dict(row), "to": json.loads(row["to_json"])} for row in rows]
 
 
