@@ -28,8 +28,10 @@
         <input type="checkbox" id="use-llm" checked> Use LLM
       </label>
       <button id="theme" class="btn" type="button" aria-pressed="false">Dark</button>
+      <button id="access-button" class="btn" type="button" hidden>Choose access</button>
     </div>
   </header>
+  <p id="access-status" class="field-error access-status" role="alert" hidden></p>
 
     <nav class="nav" aria-label="Main">
       <div class="nav-inner">
@@ -146,6 +148,29 @@
       </section>
     </main>
   </div>
+
+  <dialog id="access-dialog" aria-labelledby="access-title" aria-describedby="access-intro">
+    <form id="access-form" method="dialog">
+      <div>
+        <h2 id="access-title">Welcome to InsightPilot</h2>
+        <p id="access-intro" class="muted">Pick a role to try delivery analysis and mock approvals in your own demo workspace.</p>
+      </div>
+      <div class="demo-choices">
+        <button type="button" class="access-choice" data-demo-role="analyst">
+          <strong>Start as analyst</strong><span>Ask a question and propose a report.</span>
+        </button>
+        <button type="button" class="access-choice" data-demo-role="approver">
+          <strong>Start as approver</strong><span>Review a report and see the audit log.</span>
+        </button>
+      </div>
+      <p class="muted">This browser remembers your role for seven days. You can switch roles within the demo.</p>
+      <p id="demo-error" class="field-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn" value="cancel">Cancel</button>
+        <button type="submit" class="btn" value="workspace">Use a workspace key</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="key-dialog" aria-labelledby="key-title">
     <form id="key-form" method="dialog">

@@ -30,7 +30,7 @@ def free_port() -> int:
 
 
 @pytest.fixture()
-def base_url(tmp_path: Path, olist_db_path: Path) -> Iterator[str]:
+def base_url(tmp_path: Path, olist_db_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
     port = free_port()
     url = f"http://127.0.0.1:{port}"
     settings = Settings(
@@ -38,7 +38,7 @@ def base_url(tmp_path: Path, olist_db_path: Path) -> Iterator[str]:
         app_db=tmp_path / "app.db",
         checkpoint_db=tmp_path / "checkpoints.db",
         keys=DEMO_KEYS,
-        demo_keys=True,
+        demo_keys=getattr(request, "param", True),
         public_url=url,
     )
     server = uvicorn.Server(
@@ -109,6 +109,54 @@ def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_
 
     page.locator(".hero").get_by_role("link", name="Open workspace").click()
     assert page.get_by_role("heading", name="Delivery analysis").is_visible()
+
+
+def test_visitors_can_change_a_live_comparison_and_see_its_evidence(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/overview")
+    page.get_by_role("link", name="Try a live comparison").click()
+    assert page.get_by_role("heading", name="Did more deliveries arrive late?").is_visible()
+    page.get_by_role("button", name="Compare periods").click()
+    results = page.locator("#comparison-result")
+    results.wait_for()
+    original = page.locator("#result-bars").inner_text()
+    page.get_by_label("Customer state").select_option("RJ")
+    page.get_by_role("button", name="Compare periods").click()
+    results.wait_for()
+    assert "Rio de Janeiro" in results.inner_text()
+    assert page.locator("#result-bars").inner_text() != original
+    page.get_by_text("See the source query", exact=True).click()
+    assert "SELECT" in page.locator("#query-sql").inner_text()
+    assert "RJ" in page.locator("#query-parameters").inner_text()
+    assert axe_violations(page) == []
+
+
+@pytest.mark.parametrize("base_url", [False], indirect=True)
+def test_first_visit_lets_a_visitor_choose_and_remembers_the_demo_role(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    welcome = page.locator("#access-dialog")
+    welcome.wait_for()
+    assert welcome.get_by_role("button", name="Use a workspace key").is_visible()
+    assert axe_violations(page) == []
+    welcome.get_by_role("button", name="Start as analyst").click()
+    welcome.wait_for(state="hidden")
+    assert page.is_disabled("#use-llm")
+    ask(page, SHARE)
+    page.wait_for_selector("#actions .approval[data-status=pending]")
+    page.get_by_role("button", name="Approver", exact=True).click()
+    page.wait_for_function("document.querySelector('[data-role=approver]').getAttribute('aria-pressed') === 'true'")
+    page.reload()
+    page.wait_for_function("document.querySelector('[data-role=approver]').getAttribute('aria-pressed') === 'true'")
+    assert not welcome.is_visible()
+    page.locator('.nav-link[data-view="approvals"]').click()
+    page.wait_for_selector("#approval-list .approval[data-status=pending]")
+    page.get_by_role("button", name="Exit demo").click()
+    welcome.wait_for()
+    welcome.get_by_role("button", name="Use a workspace key").click()
+    page.locator("#key-dialog").wait_for()
+    page.locator("#key-input").fill(DEMO_KEYS["analyst"])
+    page.locator("#key-form button[type=submit]").click()
+    page.get_by_role("button", name="Switch access").wait_for()
 
 
 def test_ask_see_steps_and_evidence_then_approve_and_audit(page):

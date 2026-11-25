@@ -18,11 +18,17 @@ class RateLimiter:
         self.clock = clock
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+        self._next_sweep = 0.0
 
     def check(self, bucket: str, limit: int) -> None:
         """Count one request against ``bucket``, or raise a 429 that says how long to wait."""
         now = self.clock()
         with self._lock:
+            if now >= self._next_sweep:
+                stale = [key for key, hits in self._hits.items() if not hits or now - hits[-1] >= WINDOW_SECONDS]
+                for key in stale:
+                    del self._hits[key]
+                self._next_sweep = now + WINDOW_SECONDS
             hits = self._hits[bucket]
             while hits and now - hits[0] >= WINDOW_SECONDS:
                 hits.popleft()

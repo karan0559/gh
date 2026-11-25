@@ -34,7 +34,7 @@ const EVENTS = {
 };
 
 const $ = (id) => document.getElementById(id);
-const auth = { role: "analyst", keys: null };  // keys come from /v1/config only in demo mode
+const auth = { role: "analyst", keys: null, visitor: false, canVisit: false, signedIn: false };
 const config = { providerLabel: "", llm: false };
 let current = null;      // the finished run being shown
 let currentJob = null;   // the request being shown, for refreshing a pending approval
@@ -189,10 +189,10 @@ async function api(path, options = {}) {
     throw new ApiError("The server did not respond.", 0);
   }
   const body = await response.json().catch(() => ({}));
-  if (response.status === 401 && !auth.keys && !reaskedForKey) {
+  if (response.status === 401 && auth.signedIn && !auth.keys && !reaskedForKey) {
     reaskedForKey = true;
     forgetKey();
-    askForKey("Your API key was not accepted. Enter your InsightPilot API key (analyst or approver).");
+    window.location.replace(window.location.pathname);
   }
   if (!response.ok) {
     const detail = Array.isArray(body.detail) ? body.detail.map((item) => item.msg).join("; ") : body.detail;
@@ -210,7 +210,7 @@ function errorAlert(error, retry) {
     ], actions);
   }
   if (error.status === 429) return alertBox("warning", "Too many requests", [error.message, "Wait a minute, then try again."], actions);
-  if (error.status === 401) return alertBox("danger", "Your API key was not accepted", ["Enter a valid analyst or approver key when asked."]);
+  if (error.status === 401) return alertBox("warning", "Choose access to continue", [error.message]);
   if (error.status === 503) return alertBox("danger", "The service is not ready", [error.message], actions);
   if (error.status === "run") {
     return alertBox("danger", "The analysis stopped with an error", [
@@ -227,7 +227,7 @@ function setService(state) {
   box.dataset.state = state;
   // The word stays visible at every width, so the state never depends on the dot's colour alone.
   const word = state === "down" ? "Server unreachable" : state === "ok" ? "Connected" : "Connecting";
-  const detail = state === "ok" ? ` · ${config.llm ? config.providerLabel : "fixed plan only"}` : "";
+  const detail = state === "ok" ? ` · ${auth.visitor ? "demo workspace" : config.llm ? config.providerLabel : "fixed plan only"}` : "";
   $("service-text").replaceChildren(document.createTextNode(word), el("span", { className: "status-detail", text: detail }));
 }
 
@@ -266,9 +266,25 @@ async function loadConfig() {
     source.hidden = !source.childNodes.length;
     renderExamples(data.examples);
     auth.keys = data.demo_keys;
-    if (auth.keys) setRole(recall("insightpilot-role") || "analyst");
-    else if (sessionKey()) await confirmRole(sessionKey());
-    else await askForKey();
+    auth.canVisit = data.public_demo === true;
+    if (auth.keys) {
+      setRole(recall("insightpilot-role") || "analyst");
+      return;
+    }
+    $("access-button").hidden = false;
+    const key = sessionKey();
+    const role = key ? await login(key).catch(() => null) : null;
+    if (role) {
+      setRole(role);
+      return;
+    }
+    forgetKey();
+    if (data.demo_role) {
+      auth.visitor = true;
+      setRole(data.demo_role);
+    } else {
+      await offerAccess();
+    }
   } catch (error) {
     const box = clear($("examples"));
     box.append(errorAlert(error, () => loadConfig()));
@@ -320,6 +336,7 @@ async function submit(event) {
   if (event) event.preventDefault();
   const question = $("question").value.trim();
   if (question.length < 3 || $("ask-button").disabled) return;
+  if (!auth.signedIn && !await offerAccess()) return;
   lastQuestion = question;
   showView("ask");
   startRunView(question);
@@ -972,6 +989,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // /?id=r-... reopens a finished run, and &tab=trace or &evidence=<id> opens that view, for sharing results.
   const params = new URLSearchParams(window.location.search);
   loadConfig().then(() => {
+    if (!auth.signedIn) return;
     if (params.get("llm") === "0") $("use-llm").checked = false;
     if (params.get("role") && auth.keys) setRole(params.get("role"));
     if (["approvals", "audit"].includes(params.get("view"))) showView(params.get("view"));
@@ -1006,11 +1024,52 @@ async function login(key) {
   return (await response.json()).role;
 }
 
-async function confirmRole(key) {
-  const role = await login(key).catch(() => null);
-  if (role) { setRole(role); return; }
+async function joinDemo(role) {
+  const result = await api("/v1/demo/session", { method: "POST", body: JSON.stringify({ role }) });
   forgetKey();
-  await askForKey("Your saved API key was not accepted. Enter your InsightPilot API key (analyst or approver).");
+  auth.visitor = true;
+  setRole(result.role);
+  return result.role;
+}
+
+function accessChoice() {
+  const dialog = $("access-dialog");
+  if (dialog.open) return Promise.resolve(null);
+  const form = $("access-form");
+  const errorMessage = $("demo-error");
+  errorMessage.hidden = true;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.onclose = () => {
+      form.onclick = null;
+      resolve(dialog.returnValue === "cancel" ? null : dialog.returnValue || null);
+    };
+    form.onclick = async (event) => {
+      const role = event.target.closest("[data-demo-role]")?.dataset.demoRole;
+      if (!role) return;
+      const buttons = Array.from(form.querySelectorAll("button"));
+      buttons.forEach((node) => { node.disabled = true; });
+      errorMessage.hidden = true;
+      try {
+        const signedInRole = await joinDemo(role);
+        if (signedInRole === "approver") showView("approvals");
+        dialog.close(signedInRole);
+      } catch (error) {
+        errorMessage.textContent = error.message;
+        errorMessage.hidden = false;
+      } finally {
+        buttons.forEach((node) => { node.disabled = false; });
+      }
+    };
+    dialog.showModal();
+  });
+}
+
+async function offerAccess() {
+  if (!auth.canVisit) return askForKey();
+  const choice = await accessChoice();
+  if (choice !== "workspace") return choice;
+  return await askForKey() || await offerAccess();
 }
 
 function askForKey(message = "Enter your InsightPilot API key (analyst or approver).") {
@@ -1018,9 +1077,15 @@ function askForKey(message = "Enter your InsightPilot API key (analyst or approv
   $("key-message").textContent = message;
   $("key-error").hidden = true;
   $("key-input").value = "";
+  dialog.returnValue = "";
   return new Promise((resolve) => {
     let attempts = 0;
-    const done = (role) => { dialog.close(); $("key-form").onsubmit = null; $("key-cancel").onclick = null; resolve(role); };
+    const done = (role) => dialog.close(role || "");
+    dialog.onclose = () => {
+      $("key-form").onsubmit = null;
+      $("key-cancel").onclick = null;
+      resolve(dialog.returnValue || null);
+    };
     $("key-cancel").onclick = () => done(null);
     $("key-form").onsubmit = async (event) => {
       event.preventDefault();
@@ -1047,8 +1112,18 @@ function askForKey(message = "Enter your InsightPilot API key (analyst or approv
 }
 
 function setRole(role) {
+  auth.signedIn = true;
   auth.role = role === "approver" ? "approver" : "analyst";
   store("insightpilot-role", auth.role);
+  const accessButton = $("access-button");
+  if (!auth.keys) {
+    accessButton.hidden = false;
+    accessButton.textContent = auth.visitor ? "Exit demo" : "Switch access";
+  }
+  const llm = $("use-llm");
+  llm.disabled = auth.visitor || !config.llm;
+  if (llm.disabled) llm.checked = false;
+  setService("ok");
   for (const node of document.querySelectorAll(".segmented button")) node.setAttribute("aria-pressed", String(node.dataset.role === auth.role));
   if (current) renderActions(current.response);
   refreshPendingCount();
@@ -1195,6 +1270,7 @@ async function decideApproval(approval, body, box) {
 }
 
 async function refreshPendingCount() {
+  if (!auth.signedIn) return;
   try {
     const pending = await api("/v1/approvals?status=pending");
     const badgeNode = $("pending-count");
@@ -1233,7 +1309,7 @@ async function loadApprovals() {
     clear(list).append(errorAlert(error, loadApprovals));
   }
   try {
-    const emails = await api("/mock/email/outbox");
+    const emails = await api("/v1/outbox");
     if (!emails.length) { box.append(el("p", { className: "muted", text: "No emails sent yet." })); return; }
     box.append(dataTable(null, [{ label: "Sent" }, { label: "To" }, { label: "Subject" }, { label: "Message", mono: true }, { label: "Idempotency key", mono: true }],
       emails.map((email) => [timeText(email.sent_at), email.to.join(", "), email.subject, email.message_id, email.idempotency_key])));
@@ -1278,7 +1354,22 @@ async function loadAudit() {
 
 document.addEventListener("DOMContentLoaded", () => {
   for (const node of document.querySelectorAll(".segmented button")) {
-    node.addEventListener("click", () => {
+    node.addEventListener("click", async () => {
+      if (!auth.signedIn) { await offerAccess(); return; }
+      if (auth.visitor && node.dataset.role !== auth.role) {
+        const roleButtons = Array.from(document.querySelectorAll(".segmented button"));
+        roleButtons.forEach((item) => { item.disabled = true; });
+        try {
+          $("access-status").hidden = true;
+          await joinDemo(node.dataset.role);
+        } catch (error) {
+          $("access-status").textContent = error.message;
+          $("access-status").hidden = false;
+        } finally {
+          roleButtons.forEach((item) => { item.disabled = false; });
+        }
+        return;
+      }
       if (!auth.keys) {
         if (node.dataset.role !== auth.role) askForKey(`Enter the ${node.dataset.role} key to act as ${node.dataset.role}.`);
         return;
@@ -1286,6 +1377,17 @@ document.addEventListener("DOMContentLoaded", () => {
       setRole(node.dataset.role);
     });
   }
+  $("access-button").addEventListener("click", async () => {
+    if (!auth.signedIn) { await offerAccess(); return; }
+    try {
+      await api("/v1/demo/session", { method: "DELETE" });
+      forgetKey();
+      window.location.replace(window.location.pathname);
+    } catch (error) {
+      $("access-status").textContent = error.message;
+      $("access-status").hidden = false;
+    }
+  });
   for (const link of document.querySelectorAll(".nav-link")) link.addEventListener("click", () => showView(link.dataset.view));
   setInterval(refreshPendingCount, 15000);
 });
