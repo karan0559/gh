@@ -85,6 +85,32 @@ def axe_violations(page) -> list[str]:
     return [f"{item['id']} ({len(item['nodes'])})" for item in result.response["violations"]]
 
 
+def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    response = page.goto(base_url + "/overview")
+    assert response is not None and response.ok
+    assert page.get_by_role("heading", name="Find where deliveries fell behind.").is_visible()
+    assert page.locator(".browser-frame img").evaluate(
+        "async image => { await image.decode(); return image.currentSrc.endsWith('-mobile.webp'); }"
+    )
+
+    menu = page.locator("#mobile-menu")
+    menu.locator("summary").press("Enter")
+    assert menu.evaluate("(detail) => detail.open")
+    menu.locator("summary").press("Escape")
+    assert not menu.evaluate("(detail) => detail.open")
+    menu.locator("summary").click()
+    menu.get_by_role("link", name="FAQ").click()
+    assert page.url.endswith("#faq")
+    assert not menu.evaluate("(detail) => detail.open")
+    page.get_by_text("Which dataset does InsightPilot use?", exact=True).click()
+    assert page.locator(".faq-list details[open]").count() == 2
+    assert axe_violations(page) == []
+
+    page.locator(".hero").get_by_role("link", name="Open workspace").click()
+    assert page.get_by_role("heading", name="Delivery analysis").is_visible()
+
+
 def test_ask_see_steps_and_evidence_then_approve_and_audit(page):
     page.wait_for_selector(".example-group button")
     assert page.is_disabled("#use-llm")  # no LLM configured, so the fixed plan answers

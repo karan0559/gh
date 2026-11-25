@@ -494,6 +494,10 @@ def create_app(
     def index() -> FileResponse:
         return FileResponse(UI_DIR / "index.html")
 
+    @app.get("/overview", include_in_schema=False)
+    def overview() -> FileResponse:
+        return FileResponse(UI_DIR / "overview.html")
+
     app.mount(
         "/mock",
         create_mock_app(
