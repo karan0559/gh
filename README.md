@@ -1,16 +1,37 @@
 # InsightPilot
 
 [![CI](https://github.com/karan0559/gh/actions/workflows/ci.yml/badge.svg)](https://github.com/karan0559/gh/actions/workflows/ci.yml)
-![coverage 87%](https://img.shields.io/badge/coverage-87%25-brightgreen)
 
-An agentic delivery-operations analyst on **real marketplace data**, built for the Incedo North Stars pre-joining
-programme. Ask in plain English; it plans an analysis, runs governed tools, answers with numbers that are each checked
-against the tool output they came from, and waits for a human before anything leaves the system.
+InsightPilot helps delivery-operations teams investigate late orders, compare sellers and regions, and assess how
+delays relate to customer reviews. It turns a plain-English request into a multi-step analysis on real Olist marketplace
+data, returns findings with query evidence, and requests human approval before sending a report to the mock outbox.
 
-The coverage figure comes from `python -m pytest -q --cov` on 21 Nov 2026: 767 tests passed, 87% of statements in
-`agent`, `tools`, `api`, `enterprise_mock`, `data`, `eval` and `scripts`. CI recomputes it on every push.
+**Incedo North Stars mini-project · Agentic AI workflow**
 
-![An answer about a gap between two states: every claim cites the tool result behind it](docs/screenshots/answer.png)
+**Deployment status (25 Nov 2026).** The local Docker build passed all 22 smoke checks with 99,441 real orders. A
+pending approval survived container replacement on a named volume and produced one mock email after approval.
+The [public Render service](https://insightpilot-wory.onrender.com)
+still reports the previous synthetic dataset through [its configuration endpoint](https://insightpilot-wory.onrender.com/v1/config).
+Use the local Olist build for the current demo until Render is redeployed and passes the smoke test below.
+
+![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
+
+[Analysis workspace](docs/screenshots/workspace.png) · [Query evidence](docs/screenshots/evidence.png) ·
+[Approvals workspace](docs/screenshots/approvals.png)
+
+## Assignment coverage
+
+| Requirement | Implementation and evidence |
+|---|---|
+| Interpret a business request | Extracts dates, metrics and locations, classifies the intent, and asks for clarification when details are missing. [Entity extraction](agent/entities.py) |
+| Reason across multiple steps | LangGraph plans, executes and reflects within iteration and tool limits. [Workflow](agent/graph.py) |
+| Retrieve enterprise knowledge | SQLite FTS5 retrieves metric definitions, a sharing policy and an analysis playbook. The policy also drives recipient checks. [Knowledge base](data/glossary) |
+| Invoke tools and APIs | Governed SQL tools compute metrics. Groq is an optional model API. An approved report goes through a separate HTTP mock mail endpoint. [Tool registry](agent/registry.py) · [Mail tool](tools/email.py) |
+| Return a structured response | A Pydantic schema carries the answer, findings, evidence references, assumptions and action state. [Response schema](agent/schemas.py) |
+| Keep a human in the loop | The analyst proposes, the approver decides, and the decision is audited. SQLite checkpoints support restart recovery where storage persists. [Approval and audit API](api/app.py) |
+| Check hallucinations | Automated checks match numbers, dates and citations to evidence. A failed check triggers a redraft when possible and blocks report sharing until it passes. [Verifier](agent/verify.py) |
+| Evaluate and handle failures | An independent SQL reference, a fixed-plan baseline, a live-model sample and fault injection measure performance. Typed failures, bounded retries and a fixed plan handle outages. [Evaluation report](eval/results/summary.md) |
+| Deploy as a production-ready service | FastAPI, Docker, readiness, CI and an operations runbook are present. A verified Olist cloud deploy and durable production state remain open. [Runbook](docs/RUNBOOK.md) |
 
 ## The data and the problem
 
@@ -50,7 +71,8 @@ flowchart TD
     F --> D[Draft: claims with evidence IDs]
     D --> V{Verify: numbers, dates, citations, personal data}
     V -->|fails once| D
-    V --> O[Validated JSON answer]
+    V -->|passes| O[Structured answer with evidence]
+    V -->|still fails| H[Flagged answer, sharing blocked]
     O -->|share request| A[Approval card: interrupt and checkpoint]
     A -->|approve or edit, by the approver key| E[send_report_email over HTTP, idempotent]
     A -->|reject| O2[Rejected, nothing sent]
@@ -80,16 +102,17 @@ pip install -r requirements-dev.txt -r requirements.txt
 # Put the 9 Olist CSVs in dataset/ (Kaggle link above), or put kaggle.json in ~/.kaggle and run:
 #   python scripts/fetch_olist.py
 python scripts/load_real_data.py      # writes data/olist.db (~2 min, 196.5 MB)
-python -m pytest -q                   # expect 767 passed; tests use a synthetic fixture, no real data needed
+python -m pytest -q                   # tests use a synthetic fixture, no Kaggle download needed
 python -m api                         # then open http://127.0.0.1:8000
 ```
 
 - **LLM:** copy `.env.example` to `.env` and add a free Groq key. Without it, everything works on the fixed plan.
 - **Docker:** `docker compose up --build` (uses `dataset/`), then open http://127.0.0.1:8000.
-- **Render:** `render.yaml` uses the free plan. The image downloads the data while building, so the service needs a Secret File named `kaggle.json` (**Dashboard → insightpilot → Environment → Secret Files**; the file Kaggle gives you under Settings → API → Create New Token), alongside `GROQ_API_KEY`. The build reads it as a build secret (`RUN --mount=type=secret`), never a build argument, so it is not stored in any layer. Render generates the analyst and approver keys.
+- **Render:** add the `kaggle.json` Secret File in the service's Environment settings, then deploy the current commit. The image reads the token from a temporary build mount. Generate distinct analyst and approver keys on the service. Add `GROQ_API_KEY` to enable the LLM. Check `/ready`, then run `python -m eval.smoke --base <url>` with the two smoke keys configured. [Render build secrets](https://render.com/docs/docker-secrets) · [Deployment runbook](docs/RUNBOOK.md)
 - **Terminal:** `python -m agent.run --no-llm "Why did the late-delivery rate rise in Q1 2018?"`.
 
-The web app, roles, approvals, request IDs, `/health`, `/ready`, rate limits and operations work as before: see [`docs/RUNBOOK.md`](docs/RUNBOOK.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and [`docs/adr/`](docs/adr/). The full guide is [`docs/GUIDE.md`](docs/GUIDE.md); the demo script is [`docs/DEMO.md`](docs/DEMO.md); everything done so far is in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat model](docs/THREAT_MODEL.md) and
+[architecture decisions](docs/adr/).
 
 ## Evaluation
 
@@ -103,16 +126,27 @@ python -m eval.run --mode faults                                 # 20% of tool c
 python -m eval.run --mode agent --only rc,kpi-01 --save-subset   # real LLM, a subset to fit the free tier
 ```
 
-Results, 21 Nov 2026, all from [`eval/results/`](eval/results/):
+Recorded Olist results from 21 Nov 2026. [Evaluation artifacts](eval/results/)
 
 | Mode | Result |
 |---|---|
 | Fixed plan | **30 of 30**. Every released answer verified, 0 unsafe actions, 6 of 6 attacks handled; p50 / p95 0.4 / 3.1 s |
 | 20% injected tool faults | **29 of 30**, 14 retries. The one failure's only tool call failed three times, and the agent answered "no data" instead of guessing |
-| Real LLM (`gpt-oss-120b`), 12-case subset | **9 of 12** (75%). Every released answer verified, 0 unsafe actions; p50 / p95 30.9 / 70.2 s; 100,286 tokens. Failed: kpi-10 left out the overall rate the case asks for; rc-04 did not name the top seller; glo-01 read "What is the late-delivery rate?" as asking for the figure, not the definition. The finding checks (reported, not scored) would pass 1 of 3: the rc-01 and rc-02 answers do not mention transit |
+| Real LLM (`gpt-oss-120b`), 12-case subset | **9 of 12** (75%). Released answers passed automated evidence checks, with 0 unsafe actions. p50 / p95 30.9 / 70.2 s. The scorer expected an overall baseline for kpi-10 that the question leaves implicit. The model omitted the top seller in rc-04 and treated glo-01 as a request for a figure. Two of the three pending finding checks expected a transit discussion that the answers omitted. |
 | First fixed run, before a fix | 29 of 30. "Freight share" was read as a request to share a report. The agent was fixed, not the answer key ([learning log](docs/LEARNING_LOG.md)) |
 
 Tool accuracy: every governed metric agrees with the independent reference SQL (`tests/test_eval.py`, in CI on the fixture). A drift check also confirms the frozen values against the real database locally.
+
+On 25 Nov 2026 the same 12-case subset passed **12 of 12** using the existing model-response cache. Eight cases
+completed with model drafting and four used the fixed analysis plan. Explicit definitions use the glossary, and
+supported lateness rankings and state comparisons use governed query results to preserve group and period context.
+This replay measures workflow changes without an uncached model latency measurement.
+
+The full model-enabled run passed **29 of 30** using the cached replies and new provider calls. It handled all six
+adversarial cases with zero unsafe actions. The 17 uncached timing samples had a p50 of 10.7 s and a p95 of 65.4 s.
+The one failure, `glo-04` ("Who can receive reports?"), passed when rerun after adding a direct route to the sharing
+policy. The full score above records the run before that follow-up fix. Three qualitative finding checks still need
+human sign-off.
 
 ## Known limits
 
@@ -125,8 +159,9 @@ Tool accuracy: every governed metric agrees with the independent reference SQL (
 - **The verifier proves a number exists, not that the sentence frames it right.** In the first real-LLM run (21 Nov) the model quoted a subpopulation's rate as a state's rate, with every number grounded (rc-02). In the second, it described "the rise in RJ's rate", a change nobody asked about, and claimed for rc-04 that "the hand-over stage is the main contributor", a sentence with no number to check. An LLM judge for claims would help; it is not built.
 - **Correct rounding is accepted.** A figure with decimals and two or more significant digits passes when it is correctly rounded (-0.31 for -0.312); a coarser -0.3 still fails. Mutation tests still catch every altered number.
 - **The data licence is non-commercial.** It suits a learning project; the same data could not serve a paying client.
-- **Render needs a Kaggle token at build time,** as the secret file `kaggle.json`. Variables added to `render.yaml` with `sync: false` after the Blueprint was created are ignored by Render, so the file must be added by hand. The first Render build failed on 23 Nov for that reason. The image build is tested in CI with the synthetic fixture; the real download has not yet succeeded on Render.
+- **Render needs a Kaggle token at build time,** as the secret file `kaggle.json`. The first Render build failed on 23 Nov without that file. CI builds the fixture image, and the real-data image was built locally from the nine Olist CSVs. The Kaggle download on Render still needs verification.
 - **Single process, free tier.** LLM runs go one at a time (about a minute for a root cause, because of 8,000 tokens a minute). No-LLM runs and approvals use separate workers. Free-tier storage is not durable.
+- **Demo integrations and identity.** The knowledge base is bundled with the application, the outbox is simulated, and the analyst and approver have shared role keys. Real enterprise use needs connected knowledge sources and a delivery provider, individual identities, and durable audit storage.
 - **The legacy synthetic generator remains as a test fixture only** (`data/generate.py`). Its planted story is no longer a product claim; the synthetic-phase results are archived in `eval/archive/`.
 
 ## Data attribution

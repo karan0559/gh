@@ -4,15 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>InsightPilot · Delivery operations</title>
-  <meta name="description" content="Delivery-operations analysis on the Olist marketplace data, with every number checked against the query that produced it.">
+  <meta name="description" content="Investigate delivery performance on Olist marketplace data, inspect query evidence, and queue reports for approval.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231f5aa6'/%3E%3Cpath d='M3 11l3-3 2 2 5-5' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="layout">
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-name">InsightPilot</span>
-      <span class="brand-sub">Delivery operations · Olist marketplace data</span>
+    <div class="topbar-location">
+      <span class="topbar-brand">InsightPilot</span>
+      <span class="topbar-section" id="workspace-section">Analysis</span>
     </div>
     <div class="topbar-right">
       <span id="service-status" class="status" data-state="unknown" role="status">
@@ -22,50 +24,59 @@
         <button type="button" data-role="analyst" aria-pressed="true">Analyst</button>
         <button type="button" data-role="approver" aria-pressed="false">Approver</button>
       </div>
-      <label class="switch" title="Off: answer with the fixed plan, no LLM calls">
+      <label class="switch" title="Turn off to use the fixed analysis plan">
         <input type="checkbox" id="use-llm" checked> Use LLM
       </label>
       <button id="theme" class="btn" type="button" aria-pressed="false">Dark</button>
     </div>
   </header>
 
-  <div class="layout">
     <nav class="nav" aria-label="Main">
       <div class="nav-inner">
-      <div class="nav-views">
-        <button type="button" class="nav-link" data-view="ask" aria-current="page">Ask</button>
-        <button type="button" class="nav-link" data-view="approvals">Approvals <span id="pending-count" class="count" hidden>0</span></button>
-        <button type="button" class="nav-link" data-view="audit">Audit log</button>
-      </div>
-      <section class="nav-section" aria-labelledby="recent-title">
-        <h2 id="recent-title">Recent questions</h2>
-        <ol id="history" class="recent"><li class="muted">None yet in this session.</li></ol>
-      </section>
-      <p id="data-range" class="scope"></p>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="brand-name">InsightPilot</span>
+        </div>
+        <div class="nav-views">
+          <button type="button" class="nav-link" data-view="ask" aria-current="page"><span class="nav-icon nav-icon-analysis" aria-hidden="true"></span>Analysis</button>
+          <button type="button" class="nav-link" data-view="approvals"><span class="nav-icon nav-icon-approvals" aria-hidden="true"></span>Approvals <span id="pending-count" class="count" hidden>0</span></button>
+          <button type="button" class="nav-link" data-view="audit"><span class="nav-icon nav-icon-audit" aria-hidden="true"></span>Audit log</button>
+        </div>
+        <section class="nav-section" aria-labelledby="recent-title">
+          <h2 id="recent-title">Recent analyses</h2>
+          <ol id="history" class="recent"><li class="muted">No analyses in this session.</li></ol>
+        </section>
       </div>
     </nav>
 
-    <main class="main" id="main">
+    <main class="main" id="main" tabindex="-1">
       <div id="view-ask" class="view">
-        <form id="ask-form" class="ask" autocomplete="off">
-          <div class="field grow">
-            <label for="question" class="label">Question</label>
-            <textarea id="question" class="input" rows="1" maxlength="500" aria-describedby="question-hint"></textarea>
-          </div>
-          <button id="ask-button" class="btn btn-primary" type="submit">Ask</button>
-        </form>
-        <p id="question-hint" class="hint">Ask about late deliveries, review scores, cancellations, sellers or states. Press Enter to ask, Shift+Enter for a new line.</p>
+        <div class="workspace-head">
+          <h1>Delivery analysis</h1>
+          <p class="intro">Investigate late orders, compare delivery performance, and see how delays relate to reviews.</p>
+        </div>
+        <div class="analysis-grid">
+        <div class="workbench">
+          <form id="ask-form" class="ask" autocomplete="off">
+            <div class="field">
+              <label for="question" class="label">Question</label>
+              <textarea id="question" class="input" rows="2" maxlength="500" placeholder="e.g. Which states had the most late deliveries?" aria-describedby="question-hint"></textarea>
+            </div>
+            <div class="composer-footer">
+              <p id="question-hint" class="hint">Enter to run · Shift + Enter for a new line</p>
+              <button id="ask-button" class="btn btn-primary" type="submit">Run analysis</button>
+            </div>
+          </form>
 
         <section id="welcome" class="view" aria-labelledby="welcome-title">
-          <h1 id="welcome-title">Example questions</h1>
-          <p class="intro">Each answer lists the queries it ran. Every number is checked against the query result it came from before the answer is shown, and anything that would leave the system, such as an email, waits for an approver.</p>
+          <h2 id="welcome-title">Start with an example</h2>
           <div id="examples" class="examples"></div>
         </section>
 
         <section id="run" class="view" hidden aria-labelledby="run-question">
           <div class="run-head">
             <span class="label">Question</span>
-            <h1 id="run-question"></h1>
+            <h2 id="run-question"></h2>
             <div id="run-meta" class="run-meta"></div>
           </div>
 
@@ -83,6 +94,7 @@
           <section id="answer" class="view" hidden aria-label="Answer">
             <div id="banners" class="view"></div>
             <p id="summary" class="summary"></p>
+            <div id="answer-comparison" hidden></div>
             <div id="assumptions" class="assumptions" hidden></div>
             <div id="actions" class="view"></div>
           </section>
@@ -96,24 +108,40 @@
           <section id="tab-trace" role="tabpanel" aria-labelledby="tab-btn-trace" class="section" tabindex="0" hidden></section>
           <section id="tab-tools" role="tabpanel" aria-labelledby="tab-btn-tools" class="section" tabindex="0" hidden></section>
         </section>
+        </div>
+
+        <aside id="dataset-panel" class="dataset-panel" aria-labelledby="dataset-title">
+          <h2 id="dataset-title">Dataset</h2>
+          <p class="dataset-name" id="dataset-name">Olist marketplace</p>
+          <dl class="dataset-meta">
+            <div><dt>Analysis window</dt><dd id="data-range">Loading…</dd></div>
+            <div><dt>Currency</dt><dd>BRL</dd></div>
+          </dl>
+          <div class="dataset-source" id="dataset-source" hidden></div>
+        </aside>
+        </div>
 
         <section class="mobile-only nav-section" aria-labelledby="recent-title-mobile">
-          <h2 id="recent-title-mobile" class="label">Recent questions</h2>
-          <ol id="history-mobile" class="recent"></ol>
+          <h2 id="recent-title-mobile" class="label">Recent analyses</h2>
+          <ol id="history-mobile" class="recent"><li class="muted">No analyses in this session.</li></ol>
         </section>
       </div>
 
       <section id="view-approvals" class="view" hidden aria-labelledby="approvals-title">
-        <h1 id="approvals-title">Approvals</h1>
-        <p class="intro">Actions that would leave the system wait here. Only an approver can decide, never on their own request, and every decision is written to the audit log.</p>
+        <div class="workspace-head">
+          <h1 id="approvals-title">Approvals</h1>
+          <p class="intro">Review report content and recipients before releasing it to the mock outbox.</p>
+        </div>
         <div id="approval-list" class="view"></div>
-        <h2>Sent emails <span class="muted">(mock mail service)</span></h2>
+        <h2>Mock outbox</h2>
         <div id="outbox" class="view"></div>
       </section>
 
       <section id="view-audit" class="view" hidden aria-labelledby="audit-title">
-        <h1 id="audit-title">Audit log</h1>
-        <p class="intro">Every request, approval decision and send, newest first. Visible to approvers.</p>
+        <div class="workspace-head">
+          <h1 id="audit-title">Audit log</h1>
+          <p class="intro">Review questions, approval decisions, and delivery outcomes.</p>
+        </div>
         <div id="audit-list"></div>
       </section>
     </main>

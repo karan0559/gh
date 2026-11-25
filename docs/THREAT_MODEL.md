@@ -1,6 +1,6 @@
 # Threat model
 
-Scope: the InsightPilot web service, agent and tools. All data is synthetic, and email goes to a built-in mock service.
+The InsightPilot web service and agent use public, anonymised Olist data. Report delivery uses a built-in mock mail service.
 
 | Threat | Control | Test that proves it | Remaining risk |
 |---|---|---|---|
@@ -11,4 +11,7 @@ Scope: the InsightPilot web service, agent and tools. All data is synthetic, and
 | **Secret leakage** | Keys come from environment variables and `.env`, which git ignores. Provider errors are redacted, and cached replies hold no key. | `tests/test_llm.py::test_the_key_never_appears_in_repr_or_errors`; `::test_the_organisation_id_is_removed_from_errors`; `::test_cache_answers_a_repeat_without_calling_the_provider_and_holds_no_key` | A Groq key was pasted into a chat and a tracked file on 6 Nov. It was never committed, but it should be treated as exposed until rotated. |
 | **Denial of service and quota exhaustion** | Limits in code: 6 iterations, 15 tool calls, 5 steps per turn. Question length is capped. A daily-limit error gives up instead of waiting. A circuit breaker protects the mail service. | `tests/test_agent_graph.py::test_the_iteration_limit_stops_a_model_that_never_finishes`; `::test_the_tool_call_limit_is_enforced_in_code`; `tests/test_llm.py::test_a_daily_limit_wait_gives_up_instead_of_sleeping`; `tests/test_m5_safety.py::test_the_circuit_opens_after_five_failures_and_stops_calling`; `tests/test_api.py::test_questions_out_of_bounds_are_rejected`; per-key rate limits, a body size limit and a same-origin rule: `tests/test_api_hardening.py::test_the_fourth_call_over_a_limit_of_three_gets_429`; `::test_new_runs_have_a_tighter_limit`; `::test_an_oversized_chunked_body_gets_413`; `::test_a_cross_origin_request_is_blocked` | One process. LLM runs go one at a time, so a second LLM question waits; no-LLM runs and approvals have their own workers (`tests/test_api_queue.py`). Limits are per key and in memory, so they reset on restart, and there is no per-IP limit on failed logins. |
 
-**Also accepted:** `/mock/email/outbox` is public on the deployed site. It holds only analysis summaries.
+In the current build, the mock send endpoint requires an internal service credential. A role key is required to
+read the outbox, and only the approver key can read or change fault settings. Reports flagged by verification stay out of
+the approval queue. The previous public Render build remains pending redeployment. [API tests](../tests/test_api.py) ·
+[Workflow test](../tests/test_agent_graph.py)

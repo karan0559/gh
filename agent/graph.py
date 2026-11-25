@@ -55,6 +55,9 @@ DRAFT_MAX_TOKENS = 2500
 _BUSINESS_ID = re.compile(r"\b[0-9a-f]{32}\b")  # seller IDs
 _NOT_ANSWERED = "The tools that ran do not answer this question, so no figure is given."
 _POLICY_QUESTION = re.compile(r"^\s*(?:can|may|who|should|is it allowed|are we allowed)\b", re.I)
+_BARE_DEFINITION = re.compile(r"\s*(?:what is|what['’]s)\s+(?:the\s+)?(.+?)\s*[?!.]?\s*", re.I)
+_HIGHEST_RATES = re.compile(r"\b(?:highest|worst|top|persistently\s+late)\b", re.I)
+_REPORT_RECIPIENTS = re.compile(r"^\s*who\s+can\s+(?:receive|get)\b[^?]*\breports?\b", re.I)
 
 
 def _add_usage(left: dict[str, int], right: dict[str, int]) -> dict[str, int]:
@@ -174,7 +177,12 @@ class AgentNodes:
         tally = TokenUsage()
         mode, note = state["mode"], ""
         by_rules = classification = classify_by_rules(question, entities)
-        if mode == "llm":
+        explicit_definition = by_rules.intent == "definition" and (
+            _REPORT_RECIPIENTS.search(question) is not None or _bare_metric_definition(question, entities)
+        )
+        if mode == "llm" and explicit_definition:
+            mode, note = "fixed_plan", "Used the glossary for this definition or policy question."
+        elif mode == "llm":
             try:
                 classification = ask_json(
                     self.deps.provider,  # type: ignore[arg-type]
@@ -220,6 +228,14 @@ class AgentNodes:
                     }
                 )
         resolved = resolve_periods(merge_classification(entities, classification), classification.intent)
+        ranked_lateness = (
+            classification.intent == by_rules.intent == "kpi_lookup"
+            and entities.metric == "late_delivery_rate"
+            and entities.group_by in ("customer_state", "seller")
+            and _HIGHEST_RATES.search(question) is not None
+        )
+        if mode == "llm" and not share and (ranked_lateness or is_state_gap(classification.intent, resolved)):
+            mode, note = "fixed_plan", "Used the delivery playbook to keep each result tied to the requested group."
         update: dict[str, Any] = {
             "requested_intent": requested_intent,
             "share_to": resolved.emails if share else [],
@@ -548,6 +564,13 @@ class AgentNodes:
         if response.status != "answered":
             action = Action(tool="send_report_email", status="not_sent", detail="There is no answer to send.")
             return _with_action(response, action, {"node": "propose_action", "status": "not_sent"})
+        if response.needs_human_review:
+            action = Action(
+                tool="send_report_email",
+                status="not_sent",
+                detail="The report must pass evidence checks before sharing.",
+            )
+            return _with_action(response, action, {"node": "propose_action", "status": "not_sent"})
         args = _email_args(state, response)
         policy = policy_problems(args.to)
         if self.deps.store is None:
@@ -590,6 +613,8 @@ class AgentNodes:
             action = Action(tool="send_report_email", status="rejected", approval_id=approval_id, detail=reason)
             return _with_action(response, action, {"node": "execute_action", "status": "rejected"})
         try:
+            if response.needs_human_review:
+                raise ToolError("The report must pass evidence checks before sharing.", "verification_failed")
             result = self.deps.send_email(approval_id) if self.deps.send_email else None
             if result is None:
                 raise ToolError("No mail service is configured.", "not_configured")
@@ -617,6 +642,17 @@ class AgentNodes:
 def _cannot_run(intent: str, entities: Entities) -> bool:
     """A change question with no period and no second state to compare: there is nothing to compare."""
     return intent in ("root_cause", "comparison") and not entities.periods and len(entities.states) < 2
+
+
+def _bare_metric_definition(question: str, entities: Entities) -> bool:
+    if entities.metric is None:
+        return False
+    match = _BARE_DEFINITION.fullmatch(question)
+    if match is None:
+        return False
+    names = (entities.metric, fallback.METRIC_LABELS[entities.metric])
+    term = re.sub(r"[\s_-]+", " ", match[1].strip().casefold())
+    return term in {re.sub(r"[\s_-]+", " ", name.casefold()) for name in names}
 
 
 def _seasonality_contradiction(state: AgentState, draft: Draft) -> Problem | None:

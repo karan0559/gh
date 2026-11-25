@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -47,6 +49,16 @@ def test_not_ready_when_sales_db_is_not_a_database(tmp_path):
     assert response.json()["checks"]["sales_db_readable"] is False
 
 
+def test_not_ready_when_sales_db_lacks_the_analytics_tables(tmp_path):
+    db_path = tmp_path / "raw.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE orders (order_id TEXT)")
+    connection.close()
+    response = client_with(tmp_path, db_path).get("/ready")
+    assert response.status_code == 503
+    assert response.json()["checks"]["sales_db_readable"] is False
+
+
 def test_not_ready_when_app_db_is_not_writable(tmp_path, olist_db_path):
     client = client_with(tmp_path, olist_db_path)
     client.app.state.store.path = tmp_path  # a directory cannot be opened as a database
@@ -55,9 +67,9 @@ def test_not_ready_when_app_db_is_not_writable(tmp_path, olist_db_path):
     assert response.json()["checks"]["app_db_writable"] is False
 
 
-def test_not_ready_without_an_llm_key(tmp_path, olist_db_path):
+def test_ready_for_fixed_plan_without_an_llm_key(tmp_path, olist_db_path):
     response = client_with(tmp_path, olist_db_path, llm=False).get("/ready")
-    assert response.status_code == 503
+    assert (response.status_code, response.json()["ready"]) == (200, True)
     assert response.json()["checks"]["llm_key_configured"] is False
 
 

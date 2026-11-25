@@ -81,7 +81,7 @@ def decide(client: TestClient, approval_id: str, body: dict, headers=APPROVER):
 
 
 def outbox(client: TestClient) -> list:
-    return client.get("/mock/email/outbox").json()
+    return client.get("/mock/email/outbox", headers=APPROVER).json()
 
 
 # Basics
@@ -103,6 +103,15 @@ def test_requests_need_a_known_key(client):
 def test_login_reports_the_role(client):
     assert client.post("/api/login", json={"key": DEMO_KEYS["approver"]}).json() == {"role": "approver"}
     assert client.post("/api/login", json={"key": "wrong"}).status_code == 401
+
+
+def test_mock_routes_enforce_their_access_boundaries(client):
+    assert client.get("/mock/email/outbox").status_code == 401
+    assert client.get("/mock/email/outbox", headers=ANALYST).status_code == 200
+    assert client.get("/mock/config").status_code == 401
+    assert client.post("/mock/config", headers=ANALYST, json={"fail_rate": 0}).status_code == 403
+    for headers in ({}, ANALYST, APPROVER):
+        assert client.post("/mock/email/send", headers=headers).status_code == 401
 
 
 def test_a_question_runs_to_a_validated_answer(client, olist_db_path):
@@ -243,7 +252,7 @@ def test_a_run_cut_off_by_a_restart_is_reported_not_lost(tmp_path, olist_db_path
 
 
 def test_a_failing_mail_service_is_retried_then_reported(client):
-    client.post("/mock/config", json={"fail_rate": 1.0, "latency_ms": 0})
+    client.post("/mock/config", headers=APPROVER, json={"fail_rate": 1.0, "latency_ms": 0}).raise_for_status()
     job = ask(client, SHARE_INSIDE)
     decide(client, pending_action(job)["approval_id"], {"action": "approve"})
     done = wait_for(client, job["request_id"], ("done", "error"))

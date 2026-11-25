@@ -1,17 +1,16 @@
 # InsightPilot demo script (about 6 minutes)
 
-Written for Karan, presenting to the Incedo review panel. Each step names the requirement it shows. The figures
-below were measured on the real Olist data on 21 Nov 2026 (no LLM); with the LLM the wording differs, the numbers
-do not.
+Use the fixed plan on the current Olist build for the six-minute walkthrough. The figures below come from that path.
+Show a separate live-model run if time permits, with its mode and evidence visible.
 
 ## Before you start (5 minutes ahead)
 
-1. Open the site a minute early. Render's free plan sleeps after 15 minutes idle.
-   - The page asks for an API key: the analyst and approver keys from Render (**Dashboard → insightpilot → Environment**, `INSIGHTPILOT_ANALYST_KEY` and `INSIGHTPILOT_APPROVER_KEY`), the same values as `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` in your `.env`.
-   - Optional check, no LLM tokens: `python -m eval.smoke --base <your URL>`.
-   - A Render restart empties the outbox, approvals and audit log, so do not redeploy between the check and the demo.
-   - Locally instead: `python scripts/load_real_data.py` once, then `python -m api` and open http://127.0.0.1:8000.
-2. The top bar shows **groq · gpt-oss-120b** in green when the LLM key is set. Without it the demo still works on the fixed plan.
+1. Load the data once with `python scripts/load_real_data.py`, run `python -m api` and open http://127.0.0.1:8000.
+   - The public Render service still advertised the synthetic dataset on 25 Nov 2026. After deploying Olist, run
+     `python -m eval.smoke --base <your URL>` with both role keys set as `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY`.
+   - Open Render at least a minute early if using it. Idle spin-down, restart or redeploy clears the approval queue,
+     audit log and mock outbox on the free tier.
+2. The top bar identifies the configured provider or shows **fixed plan only**. Each answer reports the mode it used.
 3. A root-cause question takes about a minute with the LLM on the free tier (8,000 tokens a minute). Narrate while it runs, or switch **Use LLM** off for an answer in a few seconds. Say which you are doing.
 4. Have the backup video ready.
 
@@ -25,26 +24,26 @@ Ask: **"Why did the late-delivery rate rise in Q1 2018?"**
 
 - While it runs, point at the step list: understand, look up definitions, plan, run queries, review, write, check every number, release.
 - When it finishes:
-  - **Banner:** "Verified", with the number of checks.
+  - **Banner:** "Evidence checks passed", with the number of automated checks.
   - **Summary:** the rate rose from 8.69% in Q4 2017 to 12.88% in Q1 2018, up 4.19 percentage points.
   - **The split:** by customer state, the rate effect was +4.50 points and the mix effect -0.312: the rate rose inside states, rather than orders shifting to slow states. It is spread out: no single state holds more than 20.96% of the rise, and no single seller more than 4.64%.
-  - **The stage:** only 19.49% of late orders in Q1 2018 were handed over late by the seller, so most lost time in transit.
-  - Click the evidence under a finding, such as "Late-delivery rate · Q4 2017 vs Q1 2018": it opens under the claim with the result table, the SQL and its parameter values.
+  - **The stage comparison** shows that 19.49% of late single-seller deliveries in Q1 2018 had a recorded late hand-over. Read the transit metrics alongside it.
+  - Open the source query directly under the period chart to show the result table, SQL, and parameter values. Individual findings also link to their evidence.
 - Say: "The LLM never computes a number. Every figure is checked against the tool output it cites. And it says where and when, not why: the data does not record carrier capacity or weather, so the agent does not invent a cause."
 
 ## 2. A gap between states (requirement 2) — 45 seconds
 
 Ask: **"Why are deliveries to RJ late so much more often than deliveries to MG?"**
 
-- RJ 12.14% against MG 4.59%, at a similar distance (489 km against 533 km).
-- Sellers hand over late about equally often (9.22% against 9.00%), but the carrier leg to RJ averages 12.08 days against 8.81. "The gap sits in transit."
-- Say: "Distance does not explain this one. That is a finding from the data, and it is checked against SQL I wrote separately."
+- Across all delivered orders, RJ has a 12.14% late rate and MG has a 4.59% late rate.
+- In the single-seller sample, recorded late hand-over rates are similar (9.22% and 9.00%) and transit averages 12.08 days to RJ and 8.81 days to MG.
+- Say: "Longer transit is the clearest measured difference in the single-seller comparisons. These records describe the difference and leave its cause open."
 
 ## 3. Sharing needs a human (requirement 6) — about 1 minute
 
 1. As **Analyst**, ask: **"Send the Q1 2018 late-delivery report to partner@outside.example"**. A card marked **Waiting for approval** shows the email and the policy warning. Nothing has been sent.
 2. Switch to **Approver**, open **Approvals**: the full email and the red policy warning.
-3. **Edit recipients** to `partner-desk@marketplace.example`, click **Send to these recipients**, then confirm with **Send email**. The request completes: **Email sent**; the outbox shows one email.
+3. **Edit recipients** to `partner-desk@marketplace.example`, click **Send to these recipients**, then confirm with **Send email**. The mock outbox records one message.
 4. **Audit log**: question asked, approval requested, approved (edited, with the reason), email sent.
 - Say: "The gate lives in the tool, not the prompt. Without an approved record the tool refuses, whatever the model says, and the approval ID is the idempotency key, so a double click sends one email."
 

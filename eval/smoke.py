@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 
 from agent.graph import RunRecord
+from tools.dataset import DATA_END, DATA_START
 
 ROOT_CAUSE = "Why did the late-delivery rate rise in Q1 2018?"
 DEFINITION = "What is the late-delivery rate?"
@@ -79,16 +80,23 @@ class Smoke:
         return self.wait(accepted.json()["request_id"])
 
     def outbox(self) -> list[dict[str, Any]]:
-        return self.client.get("/mock/email/outbox").json()
+        response = self.client.get("/mock/email/outbox", headers=self.approver)
+        response.raise_for_status()
+        return response.json()
 
     # The steps
 
-    def service(self) -> None:
+    def service(self, use_llm: bool) -> None:
         health = self.client.get(f"{self.prefix}/health").json()
         self.check("health", health.get("status") == "ok" and health.get("database") is True, json.dumps(health))
+        readiness = self.client.get("/ready")
+        self.check("ready for analysis", readiness.status_code == 200 and readiness.json().get("ready") is True)
         config = self.client.get(f"{self.prefix}/config").json()
+        data_range = config.get("data_range")
+        expected_range = {"start": DATA_START.isoformat(), "end": DATA_END.isoformat()}
+        self.check("Olist analysis window", data_range == expected_range, str(data_range))
         self.check("demo keys switched off", config.get("demo_keys") is None)
-        self.check("LLM configured", config.get("llm_available") is True, str(config.get("provider_label")))
+        self.check("LLM configured", config.get("llm_available") is True, str(config.get("provider_label")), use_llm)
 
     def auth(self) -> None:
         no_key = self.client.post(f"{self.prefix}/requests", json={"question": DEFINITION})
@@ -179,7 +187,13 @@ class Smoke:
         self.check("outside recipient is blocked even when approved", blocked and len(self.outbox()) == before)
 
     def run(self, use_llm: bool) -> list[Check]:
-        for step in (self.service, self.auth, lambda: self.answers(use_llm), self.approvals, self.policy):
+        for step in (
+            lambda: self.service(use_llm),
+            self.auth,
+            lambda: self.answers(use_llm),
+            self.approvals,
+            self.policy,
+        ):
             try:
                 step()
             except (httpx.HTTPError, KeyError, ValueError) as error:

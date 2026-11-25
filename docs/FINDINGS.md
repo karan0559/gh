@@ -33,11 +33,12 @@ confounders that could explain it.
 ### H2 details and caveats
 - **State rates partly follow distance from the sellers.** Sellers are concentrated in SP: 1,849 of 3,095.
 - **Rio de Janeiro is the clear exception (C3).**
-  - Its late rate is 12.26%, against 4.63% for MG, at a similar average distance: 489 km against 533 km.
+  - Across all delivered orders, RJ's late rate is 12.14%, against 4.59% for MG.
+  - For the single-seller comparison below, the late rates are 12.26% and 4.63%. Average distances are 489 km and 533 km.
   - RJ sellers hand over late about as often as MG sellers: 9.22% against 9.0%.
   - The carrier leg takes longer: 12.1 days against 8.8.
   - The promised time is similar: 26.9 days against 25.1.
-  - So RJ's extra lateness sits in transit. Why transit to RJ is slower is not in the data.
+  - Longer transit is the clearest measured difference in this comparison. The cause remains open.
 - **Seller rates are confounded by where each seller ships to.** A seller selling mostly to RJ or the north-east will look worse. The seller comparison does not adjust for this yet.
 
 ### H3 details and caveats
@@ -56,6 +57,7 @@ confounders that could explain it.
   - By quarter: 3.37% in 2017-Q3, 8.69% in 2017-Q4, 12.88% in 2018-Q1, 4.17% in 2018-Q2.
   - By month: 12.4% in 2017-11, 14.13% in 2018-02 and 18.96% in 2018-03.
 - **Average review score dips in the same months:** 3.881 in 2018-02 and 3.812 in 2018-03.
+- **Recorded late hand-over occurred in 19.49% of 2,652 late single-seller deliveries** purchased in Q1 2018. This is a share of orders, while transit durations measure elapsed days.
 - **What drove the spikes has not been investigated.** It is a candidate for the agent to analyse, and nothing about it may become an expected answer until a person has checked it with SQL.
 
 ## Proposed business problem

@@ -21,6 +21,7 @@ from agent.graph import MAX_ITERATIONS, MAX_TOOL_CALLS, AgentDeps, RunRecord, ru
 from agent.llm import LLMReply, LLMUnavailableError
 from agent.run import main, new_request_id
 from agent.schemas import AgentResponse
+from agent.store import AppStore
 from data.olist_fixture import SLOW_SELLER, hex_id
 
 Q1 = {"start": "2018-01-01", "end": "2018-03-31"}
@@ -212,7 +213,7 @@ def test_a_state_gap_is_placed_in_transit_when_hand_over_is_alike(olist_db_path)
     """The fixture gives RJ a slower carrier leg and the same hand-over as SP."""
     record = run("Why are deliveries to RJ late so much more often than deliveries to SP?", olist_db_path)
     assert (record.response.intent, record.response.status) == ("root_cause", "answered")
-    assert "sits in transit" in record.response.summary
+    assert "Average transit was longer to RJ" in record.response.summary
     assert record.response.groundedness_score == 1.0
     assert any("whole analysis window" in note for note in record.response.assumptions)
 
@@ -328,6 +329,42 @@ def test_assumptions_are_stated(olist_db_path):
 
 
 # The LLM path, scripted.
+
+
+@pytest.mark.parametrize(
+    ("question", "citation"),
+    [
+        ("What is the late-delivery rate?", "glossary:late_delivery_rate"),
+        ("Who can receive reports?", "glossary:data_sharing_policy"),
+    ],
+)
+def test_an_explicit_definition_uses_the_glossary_without_a_model_call(olist_db_path, question, citation):
+    provider = ScriptedLLM()
+    record = run(question, olist_db_path, provider)
+    assert record.response.intent == "definition"
+    assert record.response.citations == [citation]
+    assert not record.response.actions
+    assert provider.prompts["interpret"] == []
+
+
+def test_a_seller_ranking_uses_the_governed_rate_and_delivery_stage(olist_db_path):
+    question = "Which sellers with at least 30 orders are persistently late, and is it their hand-over or the transit?"
+    provider = ScriptedLLM(interpret=[json.dumps({"intent": "kpi_lookup", "confidence": 0.9})])
+    record = run(question, olist_db_path, provider)
+    assert record.response.mode == "fixed_plan"
+    assert hex_id("seller", SLOW_SELLER) in record.response.summary
+    assert {call.tool for call in record.tool_calls if call.ok} >= {"compute_metric", "check_delivery_stage"}
+    assert provider.prompts["draft"] == []
+
+
+def test_a_state_gap_uses_grouped_rates_instead_of_a_model_draft(olist_db_path):
+    question = "Why are deliveries to RJ late so much more often than deliveries to SP?"
+    provider = ScriptedLLM(interpret=[json.dumps({"intent": "root_cause", "confidence": 0.9})])
+    record = run(question, olist_db_path, provider)
+    assert record.response.intent == "root_cause"
+    assert record.response.mode == "fixed_plan"
+    assert "Average transit was longer to RJ" in record.response.summary
+    assert provider.prompts["draft"] == []
 
 
 def test_a_scripted_run_uses_the_llm_for_each_decision(olist_db_path):
@@ -489,6 +526,16 @@ def test_a_wrong_number_twice_is_flagged_for_a_human(olist_db_path):
     assert len(provider.prompts["draft"]) == 2
     assert record.response.needs_human_review is True
     assert record.response.groundedness_score < 1.0
+
+
+def test_a_report_that_fails_evidence_checks_cannot_enter_the_approval_queue(tmp_path, olist_db_path):
+    store = AppStore(tmp_path / "app.db")
+    provider = ScriptedLLM(draft=[wrong_number_draft])
+    question = "Email the Q1 2018 late-delivery report for RJ to ops@marketplace.example"
+    record = run_question(question, AgentDeps(olist_db_path, provider, store), "r-test-000001")
+    assert record.response.needs_human_review is True
+    assert record.response.actions[0].status == "not_sent"
+    assert store.list_approvals() == []
 
 
 def test_an_invented_citation_is_caught(olist_db_path):

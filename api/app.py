@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -48,7 +49,7 @@ from api.observability import (
 )
 from api.ratelimit import RateLimiter
 from enterprise_mock.app import create_mock_app
-from tools.dataset import ATTRIBUTION, DATA_END, DATA_START
+from tools.dataset import ATTRIBUTION, DATA_END, DATA_START, DATASET_NAME, LICENSE, SOURCE_URL
 from tools.db import open_readonly_database
 from tools.email import CircuitBreaker, SendEmailArgs, policy_problems, send_report_email
 
@@ -189,7 +190,8 @@ def database_readable(path: Path) -> bool:
     except Exception:  # noqa: BLE001  # any failure to open means "not ready"
         return False
     try:
-        connection.execute("SELECT 1 FROM orders LIMIT 1").fetchone()
+        connection.execute("SELECT 1 FROM order_facts LIMIT 1").fetchone()
+        connection.execute("SELECT 1 FROM order_seller_facts LIMIT 1").fetchone()
     except sqlite3.Error:
         return False
     finally:
@@ -261,6 +263,7 @@ def create_app(
     roles_by_key = {key: role for role, key in settings.keys.items()}
     limiter = RateLimiter()
     router = APIRouter()
+    mock_service_key = secrets.token_urlsafe(32)
 
     app = FastAPI(
         title="InsightPilot",
@@ -282,6 +285,7 @@ def create_app(
     def send_email(approval_id: str) -> dict[str, Any]:
         with app.state.http_client_factory() as client:
             client.headers["X-Request-ID"] = current_request_id() or ""
+            client.headers["X-Mock-Service-Key"] = mock_service_key
             return send_report_email(store, approval_id, client, "", breaker).model_dump()
 
     def deps(chosen: LLMProvider | None, role: str) -> AgentDeps:
@@ -365,18 +369,24 @@ def create_app(
             raise HTTPException(403, "Only the approver key can do this.")
         return role
 
+    def require_mock_sender(x_mock_service_key: str = Header(default="")) -> None:
+        if not secrets.compare_digest(x_mock_service_key.encode(), mock_service_key.encode()):
+            raise HTTPException(401, "Internal service credential required.")
+
     @app.get("/health")
     def alive() -> dict[str, str]:
         return {"status": "alive"}
 
     @app.get("/ready")
     def ready() -> JSONResponse:
+        sales_db_readable = database_readable(settings.db_path)
+        app_db_writable = store.is_writable()
         checks = {
-            "sales_db_readable": database_readable(settings.db_path),
-            "app_db_writable": store.is_writable(),
+            "sales_db_readable": sales_db_readable,
+            "app_db_writable": app_db_writable,
             "llm_key_configured": provider is not None,  # a configuration check only: it makes no LLM call
         }
-        is_ready = all(checks.values())
+        is_ready = sales_db_readable and app_db_writable
         return JSONResponse({"ready": is_ready, "checks": checks}, status_code=200 if is_ready else 503)
 
     @router.get("/health")
@@ -391,6 +401,7 @@ def create_app(
             "provider_label": provider_label,
             "data_range": {"start": DATA_START.isoformat(), "end": DATA_END.isoformat()},
             "attribution": ATTRIBUTION,
+            "data_source": {"name": DATASET_NAME, "license": LICENSE, "url": SOURCE_URL},
             "examples": EXAMPLES,
             "demo_keys": DEMO_KEYS if settings.demo_keys else None,
         }
@@ -483,6 +494,15 @@ def create_app(
     def index() -> FileResponse:
         return FileResponse(UI_DIR / "index.html")
 
-    app.mount("/mock", create_mock_app(store, seed=int(os.environ.get("MOCK_SEED", "0")) or None))
+    app.mount(
+        "/mock",
+        create_mock_app(
+            store,
+            seed=int(os.environ.get("MOCK_SEED", "0")) or None,
+            send_dependencies=[Depends(require_mock_sender)],
+            outbox_dependencies=[Depends(role_of)],
+            config_dependencies=[Depends(approver_only)],
+        ),
+    )
     app.mount("/static", StaticFiles(directory=UI_DIR), name="static")
     return app

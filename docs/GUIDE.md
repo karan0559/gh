@@ -21,8 +21,8 @@ InsightPilot is an AI analyst for delivery operations at an online marketplace, 
 2. plans an analysis and runs it with safe, tested tools;
 3. reads each result and decides what to check next;
 4. writes an answer in which every number points to the tool result it came from;
-5. checks every number before releasing the answer;
-6. asks a human before anything leaves the system, such as an email.
+5. checks numbers, dates and citations, and flags answers that fail;
+6. requests human approval before a report that passes those checks can reach the mock outbox.
 
 **The one idea to remember:** *the AI never calculates a number.* It chooses tools and writes sentences. Code runs the tools, and code checks every figure against the tool output it cites.
 
@@ -90,7 +90,7 @@ python -m api                         # then open http://127.0.0.1:8000
 | **Analyst / Approver** | Analysts ask; approvers decide on emails, never on their own request. |
 | **Example questions** | Shown before the first question; they cover every kind of answer. |
 | **Working on it** | A step list: each step says Waiting, Running, Done, Failed or Retried, with each query as a sub-row. |
-| **Status banner** | **Verified** (with the number of checks), **Held for human review** (verification failed twice; it lists what did not match), **One more detail needed**, **No data** (the data cannot answer, so it says so) or **Blocked** (looked like an attack; nothing ran). Extra notes appear when the LLM was unavailable or a query failed. The line under the question says whether the LLM or the fixed plan answered. |
+| **Status banner** | **Evidence checks passed**, **Held for human review**, **One more detail needed**, **No data**, or **Blocked**. The banner shows the number of automated checks or lists flagged items as applicable. The line under the question identifies the LLM or fixed plan. |
 | **Assumptions** | What the agent assumed, such as "No period was named, so this covers the whole analysis window." |
 | **Findings** | Each claim, with its evidence named in plain words, such as "Late-delivery rate · Q4 2017 vs Q1 2018". Click it to open, under the claim, the result table with units, the SQL and its parameter values. |
 | **Steps** and **Queries** tabs | Every step, labelled LLM or Code; and every query as a table row with status and time. |

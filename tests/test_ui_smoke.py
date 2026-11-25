@@ -88,13 +88,18 @@ def axe_violations(page) -> list[str]:
 def test_ask_see_steps_and_evidence_then_approve_and_audit(page):
     page.wait_for_selector(".example-group button")
     assert page.is_disabled("#use-llm")  # no LLM configured, so the fixed plan answers
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.locator("#data-range").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert axe_violations(page) == []
+    page.set_viewport_size({"width": 1280, "height": 900})
 
     # Ask; the live step list appears, then the answer with its verification status.
     page.fill("#question", "What was the late-delivery rate in Q1 2018?")
     page.click("#ask-button")
     page.wait_for_selector("#stepper .step")
     page.wait_for_function("!document.getElementById('ask-button').disabled", timeout=60_000)
-    assert page.inner_text("#banners .alert-title") == "Verified"
+    assert page.inner_text("#banners .alert-title") == "Evidence checks passed"
     assert "%" in page.inner_text("#summary")
 
     # Evidence opens inline under the claim, with the result table and the SQL it ran.
@@ -110,8 +115,20 @@ def test_ask_see_steps_and_evidence_then_approve_and_audit(page):
 
     # The Steps tab lists the finished run, including the verifier.
     page.click("#tab-btn-trace")
-    assert "Checked every number" in page.inner_text("#tab-trace")
+    assert "Completed evidence checks" in page.inner_text("#tab-trace")
     assert axe_violations(page) == []
+
+    # A period comparison uses the actual tool result and links to the query behind it.
+    ask(page, "Compare the late-delivery rate in Q4 2017 and Q1 2018")
+    chart = page.locator("#answer-comparison figure")
+    assert chart.is_visible()
+    assert chart.locator("meter").count() == 2
+    assert "Q4 2017" in chart.inner_text() and "Q1 2018" in chart.inner_text()
+    page.set_viewport_size({"width": 390, "height": 844})
+    chart.locator(".ev-toggle").click()
+    assert chart.locator("table").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    page.set_viewport_size({"width": 1280, "height": 900})
 
     # A share request waits for approval; the analyst cannot decide.
     ask(page, SHARE)
@@ -134,6 +151,7 @@ def test_ask_see_steps_and_evidence_then_approve_and_audit(page):
         page.wait_for_selector("#approval-list .approval")
     assert "Approved by approver" in sent.inner_text()
     assert "message m-" in sent.inner_text()
+    assert "cfo@marketplace.example" in page.inner_text("#outbox")
     assert axe_violations(page) == []
 
     # The audit log shows the request, the decision and the send.

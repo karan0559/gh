@@ -21,5 +21,6 @@ def test_the_smoke_test_passes_against_a_healthy_app(tmp_path, olist_db_path):
         use_llm=False
     )
     failed = {check.name: check.detail for check in checks if check.required and not check.passed}
-    assert list(failed) == ["LLM configured"]  # no provider in tests; everything else must pass
+    assert failed == {}
+    assert any(check.name == "LLM configured" and not check.passed and not check.required for check in checks)
     assert len(checks) >= 18
