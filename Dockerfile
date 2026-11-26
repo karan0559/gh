@@ -40,7 +40,7 @@ RUN --mount=type=secret,id=kaggle_json,dst=/run/secrets/kaggle.json \
     && /opt/venv/bin/python scripts/load_real_data.py --raw raw --db data/olist.db \
     && rm -rf raw
 
-# Runtime stage: only what the service needs. No pip, raw data, loader or evaluation code.
+# Runtime stage: the web service and the loader used to build synthetic dispatch cases. No pip, raw data or eval code.
 FROM ${PYTHON_IMAGE} AS runtime
 
 ENV PATH=/opt/venv/bin:$PATH \
@@ -51,8 +51,9 @@ WORKDIR /app
 
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build /build/data/olist.db data/olist.db
-COPY data/__init__.py data/
+COPY data/__init__.py data/dispatch_scenario.py data/olist_fixture.py data/
 COPY data/glossary/ data/glossary/
+COPY scripts/__init__.py scripts/load_real_data.py scripts/derive_real_data.py scripts/
 COPY tools/ tools/
 COPY agent/ agent/
 COPY api/ api/

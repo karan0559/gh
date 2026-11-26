@@ -67,7 +67,7 @@ def page(base_url: str):
         page = context.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base_url + "/")
+        page.goto(base_url + "/?dataset=historical")
         yield page
         browser.close()
         assert not errors, f"JavaScript errors on the page: {errors}"
@@ -91,7 +91,7 @@ def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_
     assert response is not None and response.ok
     assert page.get_by_role("heading", name="Find where deliveries fell behind.").is_visible()
     assert page.locator(".browser-frame img").evaluate(
-        "async image => { await image.decode(); return image.currentSrc.endsWith('-mobile.webp'); }"
+        "async image => { await image.decode(); return image.currentSrc.endsWith('-mobile.png'); }"
     )
 
     menu = page.locator("#mobile-menu")
@@ -128,6 +128,39 @@ def test_visitors_can_change_a_live_comparison_and_see_its_evidence(page, base_u
     page.get_by_text("See the source query", exact=True).click()
     assert "SELECT" in page.locator("#query-sql").inner_text()
     assert "RJ" in page.locator("#query-parameters").inner_text()
+    assert axe_violations(page) == []
+
+
+def test_dispatch_scenario_shows_verified_results_and_the_actual_workflow(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/overview")
+    page.get_by_role("link", name="Investigate a sample incident").click()
+    assert page.get_by_role("heading", name="Where did deliveries get stuck?").is_visible()
+    run = page.get_by_role("button", name="Run investigation")
+    run.click()
+    page.get_by_text("23.36%", exact=True).wait_for()
+    assert page.get_by_text("Verify the draft", exact=True).is_visible()
+    assert "76.83% of late deliveries" in page.locator("#dispatch-answer").inner_text()
+    page.get_by_label("Delivery destination").select_option("DL")
+    run.click()
+    page.get_by_text("36.88%", exact=True).wait_for()
+    assert "5.69 days" in page.locator("#dispatch-answer").inner_text()
+    page.get_by_text("See the delivery-stage evidence", exact=True).click()
+    assert "2026-10-01, 2026-10-31, DL" in page.locator("#dispatch-sql").inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    assert axe_violations(page) == []
+
+
+def test_workspace_defaults_to_dispatch_and_can_prepare_a_report(page, base_url):
+    page.goto(base_url + "/")
+    page.get_by_text("Bengaluru dispatch simulation", exact=True).wait_for()
+    assert page.get_by_label("Choose a dataset").input_value() == "dispatch"
+    page.get_by_role("button", name="Why did late deliveries to Pune increase in October 2026?").click()
+    page.wait_for_selector("#summary:visible")
+    assert "23.36%" in page.locator("#summary").inner_text()
+    page.get_by_role("button", name="Prepare report").click()
+    page.wait_for_selector("#actions .approval[data-status=pending]")
+    assert "[Dispatch simulation]" in page.locator("#actions").inner_text()
     assert axe_violations(page) == []
 
 
@@ -224,7 +257,7 @@ def test_ask_see_steps_and_evidence_then_approve_and_audit(page):
         page.click(".nav-link[data-view=approvals]")
         page.wait_for_selector("#approval-list .approval")
     assert "Approved by approver" in sent.inner_text()
-    assert "message m-" in sent.inner_text()
+    assert "Message reference m-" in sent.inner_text()
     assert "cfo@marketplace.example" in page.inner_text("#outbox")
     assert axe_violations(page) == []
 

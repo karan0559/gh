@@ -36,6 +36,9 @@ const EVENTS = {
 const $ = (id) => document.getElementById(id);
 const auth = { role: "analyst", keys: null, visitor: false, canVisit: false, signedIn: false };
 const config = { providerLabel: "", llm: false };
+let activeDataset = "dispatch";
+let lastDataset = activeDataset;
+let reportInbox = null;
 let current = null;      // the finished run being shown
 let currentJob = null;   // the request being shown, for refreshing a pending approval
 let lastQuestion = "";
@@ -252,19 +255,10 @@ async function loadConfig() {
       $("use-llm").checked = false;
       $("use-llm").disabled = true;
     }
-    const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-    $("data-range").textContent = `${date.format(new Date(data.data_range.start))} – ${date.format(new Date(data.data_range.end))}`;
-    const source = clear($("dataset-source"));
-    if (data.data_source?.url.startsWith("https://www.kaggle.com/")) {
-      source.append(
-        el("a", { text: "Olist on Kaggle", title: data.data_source.name, attrs: { href: data.data_source.url } }),
-        el("span", { text: data.data_source.license }),
-      );
-    } else if (data.attribution) {
-      source.textContent = data.attribution;
-    }
-    source.hidden = !source.childNodes.length;
-    renderExamples(data.examples);
+    config.datasets = { historical: { ...data, name: "Olist marketplace" }, dispatch: data.dispatch };
+    const params = new URLSearchParams(window.location.search);
+    const preset = params.get("dataset") || (params.has("q") ? "historical" : recall("insightpilot-dataset"));
+    setDataset(preset || "dispatch");
     auth.keys = data.demo_keys;
     auth.canVisit = data.public_demo === true;
     if (auth.keys) {
@@ -289,6 +283,52 @@ async function loadConfig() {
     const box = clear($("examples"));
     box.append(errorAlert(error, () => loadConfig()));
   }
+}
+
+function setDataset(value) {
+  if (!config.datasets) return;
+  activeDataset = value === "historical" || !config.datasets.dispatch ? "historical" : "dispatch";
+  const data = config.datasets[activeDataset];
+  $("dataset-select").value = activeDataset;
+  $("dataset-name").textContent = data.name;
+  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  $("data-range").textContent = `${date.format(new Date(data.data_range.start))} – ${date.format(new Date(data.data_range.end))}`;
+  const source = clear($("dataset-source"));
+  if (activeDataset === "dispatch") {
+    source.textContent = "Fictional shipment records for Pune, Delhi and Hyderabad. Dates follow the simulation clock.";
+  } else if (data.data_source?.url?.startsWith("https://www.kaggle.com/")) {
+    source.append(
+      el("a", { text: "Olist on Kaggle", title: data.data_source.name, attrs: { href: data.data_source.url } }),
+      el("span", { text: `${data.data_source.license} · BRL` }),
+    );
+  } else if (data.attribution) {
+    source.textContent = data.attribution;
+  }
+  source.hidden = !source.childNodes.length;
+  $("question").placeholder = activeDataset === "dispatch"
+    ? "e.g. Why did late deliveries to Pune increase in October 2026?"
+    : "e.g. Which states had the most late deliveries in Q1 2018?";
+  renderExamples(data.examples);
+}
+
+async function refreshInbox() {
+  reportInbox = null;
+  if (auth.signedIn && !auth.visitor && !auth.keys) {
+    const key = sessionKey();
+    const config = await api("/v1/inbox-config").catch(() => null);
+    if (!auth.visitor && key && key === sessionKey()) reportInbox = config?.recipient || null;
+  }
+  $("report-delivery-mode").textContent = reportInbox ? "Approval required · Inbox delivery" : "Approval required · Demo outbox";
+}
+
+async function prepareReport() {
+  if (!auth.signedIn && !await offerAccess()) return;
+  await refreshInbox();
+  const recipient = reportInbox || "ops-leads@marketplace.example";
+  const period = activeDataset === "dispatch" ? "October 2026" : "Q1 2018";
+  $("question").value = `Email the ${period} late-delivery report to ${recipient}.`;
+  autosize();
+  await submit();
 }
 
 function renderExamples(examples) {
@@ -338,12 +378,13 @@ async function submit(event) {
   if (question.length < 3 || $("ask-button").disabled) return;
   if (!auth.signedIn && !await offerAccess()) return;
   lastQuestion = question;
+  lastDataset = activeDataset;
   showView("ask");
   startRunView(question);
   try {
     const accepted = await api("/v1/requests", {
       method: "POST",
-      body: JSON.stringify({ question, use_llm: $("use-llm").checked }),
+      body: JSON.stringify({ question, use_llm: $("use-llm").checked, dataset: activeDataset }),
     });
     poll(accepted.request_id);
   } catch (error) {
@@ -352,6 +393,7 @@ async function submit(event) {
 }
 
 function retryLast() {
+  setDataset(lastDataset);
   $("question").value = lastQuestion;
   submit();
 }
@@ -368,6 +410,8 @@ function startRunView(question) {
   $("tabs").hidden = true;
   for (const id of ["tab-findings", "tab-trace", "tab-tools"]) { clear($(id)); $(id).hidden = true; }
   $("ask-button").disabled = true;
+  $("dataset-select").disabled = true;
+  $("prepare-report").disabled = true;
   $("ask-button").textContent = "Working…";
   $("progress-sub").textContent = "Starting.";
   $("progress-note").textContent = $("use-llm").checked
@@ -409,6 +453,8 @@ function stopWorking() {
   clearInterval(clockTimer);
   $("progress").hidden = true;
   $("ask-button").disabled = false;
+  $("dataset-select").disabled = false;
+  $("prepare-report").disabled = false;
   $("ask-button").textContent = "Run analysis";
 }
 
@@ -426,6 +472,7 @@ function finish(job) {
   current = job.result;
   current.elapsed = job.elapsed_seconds;
   current.request_id = job.request_id;
+  current.dataset = job.dataset;
   $("run-question").textContent = job.question;
   addHistory(job.question, current.response, current);
   renderRun(current);
@@ -561,6 +608,7 @@ function renderMeta(response, run) {
   const tokens = response.usage.prompt_tokens + response.usage.completion_tokens;
   const answeredBy = response.mode === "llm" ? `LLM (${config.providerLabel || "configured provider"})` : "fixed analysis plan";
   const parts = [
+    run.dataset === "dispatch" ? "Dispatch simulation" : "Historical Olist orders",
     `Answered by ${answeredBy}`,
     `${run.elapsed ?? "—"} s`,
     `${run.tool_calls.length} ${run.tool_calls.length === 1 ? "query" : "queries"}`,
@@ -964,6 +1012,11 @@ function addHistory(question, response, run) {
 /* ---------- wiring ---------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("dataset-select").addEventListener("change", ({ target }) => {
+    setDataset(target.value);
+    store("insightpilot-dataset", activeDataset);
+  });
+  $("prepare-report").addEventListener("click", prepareReport);
   const saved = recall("insightpilot-theme");
   setTheme(saved === "dark" ? "dark" : "light");
   $("theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
@@ -1126,6 +1179,7 @@ function setRole(role) {
   setService("ok");
   for (const node of document.querySelectorAll(".segmented button")) node.setAttribute("aria-pressed", String(node.dataset.role === auth.role));
   if (current) renderActions(current.response);
+  refreshInbox();
   refreshPendingCount();
   const active = document.querySelector('.nav-link[aria-current="page"]');
   if (active && active.dataset.view !== "ask") showView(active.dataset.view);
@@ -1141,7 +1195,7 @@ function watchApproval(requestId) {
     try {
       const job = await api(`/v1/requests/${encodeURIComponent(requestId)}`);
       if (job.result) {
-        current = { ...job.result, elapsed: job.elapsed_seconds, request_id: job.request_id };
+        current = { ...job.result, elapsed: job.elapsed_seconds, request_id: job.request_id, dataset: job.dataset };
         if (job.status === "done") { renderRun(current); refreshPendingCount(); return; }
       }
       if (job.status !== "error") watchApproval(requestId);
@@ -1167,6 +1221,7 @@ async function renderActions(response) {
 function approvalState(approval) {
   if (approval.status === "pending") return ["pending", "Waiting for approval", "warning"];
   if (approval.status === "rejected") return ["rejected", "Rejected", "danger"];
+  if (approval.execution?.channel === "inbox") return ["sent", "Accepted by email provider", "success"];
   if (approval.execution && approval.execution.message_id) return ["sent", approval.edited ? "Approved with edits, sent" : "Approved, sent", "success"];
   // No execution record yet: either the agent is still resuming to send it, or the send failed (the audit log says).
   return ["approved", "Approved, not sent yet", "warning"];
@@ -1177,8 +1232,8 @@ function approvalCard(approval, options = {}) {
   const [state, stateText, tone] = approvalState(approval);
   const to = args.to.join(", ");
   const what = {
-    pending: `If approved, one email is sent through the mock mail service to ${to}. Nothing has been sent yet.`,
-    sent: `One email was sent to ${to}.`,
+    pending: `Review the report before releasing it to ${to}.`,
+    sent: approval.execution?.channel === "inbox" ? `The provider accepted the email to ${to}.` : `The demo outbox recorded the email to ${to}.`,
     rejected: "Nothing was sent. The agent stopped this action.",
     approved: `The approval is recorded. The email to ${to} is sent when the agent resumes, usually within seconds. If this does not change, the audit log has the reason.`,
   }[state];
@@ -1208,7 +1263,7 @@ function approvalCard(approval, options = {}) {
   if (state === "pending") card.append(decisionControls(approval, policy.length > 0));
   if (approval.decided_by) {
     const lines = [`${approval.status === "rejected" ? "Rejected" : "Approved"} by ${approval.decided_by} on ${timeText(approval.decided_at)}${approval.reason ? `. Reason: “${approval.reason}”` : "."}`];
-    if (approval.execution && approval.execution.message_id) lines.push(`Sent as message ${approval.execution.message_id}. Idempotency key ${approval.approval_id}, so it is sent only once.`);
+    if (approval.execution && approval.execution.message_id) lines.push(`Message reference ${approval.execution.message_id}.`);
     card.append(el("div", {}, lines.map((line) => el("p", { className: "muted", text: line }))));
   }
   return card;
@@ -1241,7 +1296,9 @@ function decisionControls(approval, blocked) {
     if (kind === "reject") {
       confirmBox.append(el("p", { text: "Reject this email? Nothing will be sent, and the decision is recorded." }));
     } else {
-      confirmBox.append(el("p", { text: `Send this email to ${to.join(", ")} now? It cannot be recalled.` }));
+      const live = !auth.visitor && to.length === 1 && to[0].toLowerCase() === reportInbox;
+      const message = live ? `Send this email to the real inbox ${to[0]}?` : `Release this email to the demo outbox for ${to.join(", ")}?`;
+      confirmBox.append(el("p", { text: message }));
     }
     const body = kind === "reject"
       ? { action: "reject", reason: reason.value || null }
@@ -1300,7 +1357,7 @@ async function loadApprovals() {
   try {
     const approvals = await api("/v1/approvals");
     clear(list);
-    if (!approvals.length) list.append(el("p", { className: "muted", text: "No approvals yet. Ask the agent to email a report, for example “Email the Q1 2018 late-delivery report to cfo@marketplace.example”." }));
+    if (!approvals.length) list.append(el("p", { className: "muted", text: "No approvals yet. Prepare a delivery report from Analysis to start a review." }));
     const pending = approvals.filter((item) => item.status === "pending");
     const decided = approvals.filter((item) => item.status !== "pending");
     if (pending.length) list.append(el("h2", { text: `Waiting for a decision (${pending.length})` }), ...pending.map((item) => approvalCard(item)));

@@ -3,8 +3,8 @@
 [![CI](https://github.com/karan0559/gh/actions/workflows/ci.yml/badge.svg)](https://github.com/karan0559/gh/actions/workflows/ci.yml)
 
 InsightPilot helps delivery-operations teams investigate late orders, compare sellers and regions, and assess how
-delays relate to customer reviews. It turns a plain-English request into a multi-step analysis on real Olist marketplace
-data, returns findings with query evidence, and requests human approval before sending a report to the mock outbox.
+delays relate to customer reviews. It turns a plain-English request into a multi-step analysis, returns findings
+with query evidence, and requests human approval before releasing a report.
 
 **Incedo North Stars mini-project · Agentic AI workflow**
 
@@ -13,8 +13,13 @@ role for seven days. Demo analyses use the fixed plan and each browser has its o
 audit records. **Use a workspace key** opens the separate private workspace. Set `INSIGHTPILOT_PUBLIC_DEMO=false`
 to disable public sessions. Deployments with ephemeral storage can lose in-progress demo work on restart.
 
-The **Try a live comparison** link on `/overview` opens `/try`, a key-free way to compare late-delivery rates by
-quarter and state using the same data tools as the workspace.
+**Investigate a sample incident** on `/overview` opens `/scenario`. It runs the fixed LangGraph playbook on 1,749
+fictional Bengaluru dispatch orders for Pune, Delhi and Hyderabad in September and October 2026. The records include
+handoffs, arrivals, delivery promises, cancellations, open shipments and reviews. The workspace opens on this
+simulation and can also switch to Olist. **Try a live comparison** opens `/try` for real historical deliveries.
+
+**Prepare report** drafts and queues a report for approval. Demo users see the result in their own outbox.
+Private workspaces can send an approved report to a configured inbox. [Setup](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
 
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
@@ -32,7 +37,7 @@ A pending approval survived local container replacement on a named volume and pr
 | Interpret a business request | Extracts dates, metrics and locations, classifies the intent, and asks for clarification when details are missing. [Entity extraction](agent/entities.py) |
 | Reason across multiple steps | LangGraph plans, executes and reflects within iteration and tool limits. [Workflow](agent/graph.py) |
 | Retrieve enterprise knowledge | SQLite FTS5 retrieves metric definitions, a sharing policy and an analysis playbook. The policy also drives recipient checks. [Knowledge base](data/glossary) |
-| Invoke tools and APIs | Governed SQL tools compute metrics. Groq is an optional model API. An approved report goes through a separate HTTP mock mail endpoint. [Tool registry](agent/registry.py) · [Mail tool](tools/email.py) |
+| Invoke tools and APIs | Governed SQL tools compute metrics. Groq is an optional model API. Approved reports can go through the mock mail service or the configured inbox provider. [Tool registry](agent/registry.py) · [Mail tool](tools/email.py) |
 | Return a structured response | A Pydantic schema carries the answer, findings, evidence references, assumptions and action state. [Response schema](agent/schemas.py) |
 | Keep a human in the loop | The analyst proposes, the approver decides, and the decision is audited. SQLite checkpoints support restart recovery where storage persists. [Approval and audit API](api/app.py) |
 | Check hallucinations | Automated checks match numbers, dates and citations to evidence. A failed check triggers a redraft when possible and blocks report sharing until it passes. [Verifier](agent/verify.py) |

@@ -19,10 +19,12 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal, cast
 
 import httpx
@@ -33,7 +35,7 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, ValidationError
 
-from agent.graph import AgentDeps, RunRecord, resume_question, stream_question
+from agent.graph import AgentDeps, RunRecord, resume_question, run_question, stream_question
 from agent.llm import LLMError, LLMProvider, describe_provider, provider_from_env
 from agent.registry import execute_tool
 from agent.run import new_request_id
@@ -51,10 +53,20 @@ from api.observability import (
 )
 from api.ratelimit import RateLimiter
 from api.visitor import DEMO_COOKIE, DEMO_SESSION_AGE, Access, DemoSessions, Role
+from data.dispatch_scenario import build_dispatch_database
 from enterprise_mock.app import create_mock_app
-from tools.dataset import ATTRIBUTION, DATA_END, DATA_START, DATASET_NAME, LICENSE, SOURCE_URL
+from tools.dataset import (
+    ATTRIBUTION,
+    DATA_END,
+    DATA_START,
+    DATASET_NAME,
+    DISPATCH_WINDOW,
+    HISTORICAL_WINDOW,
+    LICENSE,
+    SOURCE_URL,
+)
 from tools.db import open_readonly_database
-from tools.email import CircuitBreaker, SendEmailArgs, policy_problems, send_report_email
+from tools.email import CircuitBreaker, InboxDelivery, SendEmailArgs, policy_problems, send_report_email
 from tools.metrics import ComparisonRequest, ComparisonResult, MetricFilters, Period
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -66,6 +78,17 @@ DEMO_JOBS_PER_MINUTE = 8
 DEMO_JOBS_PENDING = 4
 DemoQuarter = Literal["2017Q3", "2017Q4", "2018Q1", "2018Q2"]
 DemoState = Literal["SP", "RJ", "MG", "PR", "BA"]
+DispatchState = Literal["MH", "DL", "TG"]
+WorkspaceDataset = Literal["historical", "dispatch"]
+DISPATCH_NAME = "Bengaluru dispatch simulation"
+INBOX_ENV = {"api_key": "RESEND_API_KEY", "sender": "INSIGHTPILOT_MAIL_FROM", "recipient": "INSIGHTPILOT_MAIL_TO"}
+
+DISPATCH_EXAMPLES = [
+    {"group": "Root cause", "question": "Why did late deliveries to Pune increase in October 2026?"},
+    {"group": "Metrics", "question": "How many delivered orders were there in Hyderabad in October 2026?"},
+    {"group": "Compare", "question": "Compare the late-delivery rate to Delhi in September 2026 and October 2026."},
+    {"group": "Definitions", "question": "What counts as a late delivery?"},
+]
 
 EXAMPLES: list[dict[str, str]] = [
     {"group": "Root cause", "question": "Why did the late-delivery rate rise in Q1 2018?"},
@@ -104,6 +127,7 @@ EXAMPLES: list[dict[str, str]] = [
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=MAX_QUESTION_CHARS)
     use_llm: bool = True
+    dataset: WorkspaceDataset = "historical"
 
 
 class DecisionRequest(BaseModel):
@@ -128,6 +152,7 @@ class Settings(BaseModel):
     demo_keys: bool
     public_demo: bool = True
     public_url: str
+    inbox: InboxDelivery | None = None
     rate_limit_per_minute: int = Field(default=240, gt=0)  # the page polls once a second while a run is going
     run_limit_per_minute: int = Field(default=10, gt=0)  # new runs are what spend LLM tokens
     max_body_bytes: int = Field(default=65_536, gt=0)
@@ -140,12 +165,14 @@ def settings_from_env() -> Settings:
     analyst, approver = os.environ.get("INSIGHTPILOT_ANALYST_KEY"), os.environ.get("INSIGHTPILOT_APPROVER_KEY")
     demo = not (analyst and approver)
     port = os.environ.get("PORT", "8000")
+    inbox = {key: os.environ.get(variable, "") for key, variable in INBOX_ENV.items()}
     return Settings(
         db_path=Path(os.environ.get("INSIGHTPILOT_DB", "data/olist.db")),
         app_db=Path(os.environ.get("INSIGHTPILOT_APP_DB", "var/app.db")),
         checkpoint_db=Path(os.environ.get("INSIGHTPILOT_CHECKPOINT_DB", "var/checkpoints.db")),
         keys={"analyst": analyst, "approver": approver} if analyst and approver else DEMO_KEYS,
         demo_keys=demo,
+        inbox=InboxDelivery.model_validate(inbox) if all(inbox.values()) else None,
         public_url=os.environ.get("INSIGHTPILOT_PUBLIC_URL", f"http://127.0.0.1:{port}"),
         **_optional_settings(os.environ),
     )
@@ -173,6 +200,11 @@ def config_problems(settings: Settings, env: Mapping[str, str]) -> list[str]:
         problems.append("INSIGHTPILOT_ANALYST_KEY and INSIGHTPILOT_APPROVER_KEY must be different.")
     if settings.demo_keys and env.get("RENDER"):
         problems.append("Demo keys are not allowed on a deployed service. Set the two INSIGHTPILOT_*_KEY variables.")
+    inbox_configured = [bool(env.get(variable)) for variable in INBOX_ENV.values()]
+    if any(inbox_configured) and not all(inbox_configured):
+        problems.append("Set all three inbox delivery variables together or leave them empty.")
+    if settings.inbox and settings.demo_keys:
+        problems.append("Inbox delivery requires private analyst and approver keys.")
     if not settings.db_path.is_file():
         problems.append(f"{settings.db_path} does not exist. Run: python scripts/load_real_data.py")
     try:
@@ -269,10 +301,13 @@ def create_app(
     settings.checkpoint_db.parent.mkdir(parents=True, exist_ok=True)
     saver = SqliteSaver(sqlite3.connect(settings.checkpoint_db, check_same_thread=False))
     breaker = CircuitBreaker()
+    inbox_breaker = CircuitBreaker()
+    inbox = None if settings.demo_keys else settings.inbox
     executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent-llm")
     fast_executor = ThreadPoolExecutor(max_workers=FAST_WORKERS, thread_name_prefix="agent-fast")
     demo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-demo")
     demo_slots = threading.BoundedSemaphore(DEMO_JOBS_PENDING)
+    dispatch_slots = threading.BoundedSemaphore(2)
     llm_queue: list[str] = []  # LLM runs accepted but not started yet, oldest first
     queue_lock = threading.Lock()
     roles_by_key = {key: role for role, key in settings.keys.items()}
@@ -291,6 +326,8 @@ def create_app(
     app.state.executor = executor
     app.state.fast_executor = fast_executor
     app.state.http_client_factory = http_client_factory or (lambda: httpx.Client(base_url=settings.public_url))
+    if inbox:
+        app.state.inbox_client_factory = httpx.Client
     app.state.limiter = limiter
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
     app.add_middleware(OriginGuardMiddleware, allowed_origins=settings.allowed_origins)
@@ -299,13 +336,40 @@ def create_app(
         store.audit("system", "restart_interrupted_runs", detail={"count": interrupted})
 
     def send_email(approval_id: str) -> dict[str, Any]:
+        if inbox:
+            approval = store.get_approval(approval_id)
+            job = store.get_request(approval.request_id) if approval else None
+            if job and job["demo_id"] is None and approval and inbox.permits((approval.final_args or {}).get("to", [])):
+                with app.state.inbox_client_factory() as client:
+                    return send_report_email(store, approval_id, client, "", inbox_breaker, inbox=inbox).model_dump()
         with app.state.http_client_factory() as client:
             client.headers["X-Request-ID"] = current_request_id() or ""
             client.headers["X-Mock-Service-Key"] = mock_service_key
             return send_report_email(store, approval_id, client, "", breaker).model_dump()
 
-    def deps(chosen: LLMProvider | None, role: str) -> AgentDeps:
-        return AgentDeps(settings.db_path, chosen, store, send_email, role)
+    @contextmanager
+    def dataset_database(dataset: WorkspaceDataset) -> Iterator[Path]:
+        if dataset == "historical":
+            yield settings.db_path
+            return
+        with TemporaryDirectory(prefix="insightpilot-dispatch-") as directory:
+            root = Path(directory)
+            database = root / "dispatch.db"
+            build_dispatch_database(root / "orders", database)
+            yield database
+
+    def deps(
+        database: Path, dataset: WorkspaceDataset, chosen: LLMProvider | None, role: str, guest: bool
+    ) -> AgentDeps:
+        return AgentDeps(
+            database,
+            chosen,
+            store,
+            send_email,
+            role,
+            data_window=DISPATCH_WINDOW if dataset == "dispatch" else HISTORICAL_WINDOW,
+            recipient_policy=inbox.policy if inbox and not guest else policy_problems,
+        )
 
     def stamped(request_id: str, trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{"request_id": request_id, **entry} for entry in trace]
@@ -350,7 +414,9 @@ def create_app(
         store.audit("system", "run_failed", request_id, detail={"error": type(error).__name__})
         log_event("run_failed", error=type(error).__name__)
 
-    def run_new(request_id: str, question: str, chosen: LLMProvider | None, role: str) -> None:
+    def run_new(
+        request_id: str, question: str, chosen: LLMProvider | None, role: str, dataset: WorkspaceDataset, guest: bool
+    ) -> None:
         with queue_lock:
             if request_id in llm_queue:
                 llm_queue.remove(request_id)
@@ -358,18 +424,27 @@ def create_app(
             started = time.monotonic()
             log_event("run_started", role=role, mode="llm" if chosen else "fixed_plan")
             try:
-                record = stream_question(
-                    question, deps(chosen, role), request_id, lambda trace: on_step(request_id, trace), saver
-                )
+                with dataset_database(dataset) as database:
+                    record = stream_question(
+                        question,
+                        deps(database, dataset, chosen, role, guest),
+                        request_id,
+                        lambda trace: on_step(request_id, trace),
+                        saver,
+                    )
                 finish(request_id, record, started)
             except Exception as error:  # noqa: BLE001  # a crash must reach the page, not vanish in a thread
                 fail(request_id, error)
 
-    def run_resume(request_id: str, decision: dict[str, Any], role: str) -> None:
+    def run_resume(
+        request_id: str, decision: dict[str, Any], role: str, dataset: WorkspaceDataset, guest: bool
+    ) -> None:
         with request_context(request_id):
             log_event("run_resumed", role=role, action=decision.get("action"))
             try:
-                finish(request_id, resume_question(deps(None, role), request_id, decision, saver), None)
+                with dataset_database(dataset) as database:
+                    context = deps(database, dataset, None, role, guest)
+                    finish(request_id, resume_question(context, request_id, decision, saver), None)
             except Exception as error:  # noqa: BLE001
                 fail(request_id, error)
 
@@ -455,6 +530,11 @@ def create_app(
             "data_range": {"start": DATA_START.isoformat(), "end": DATA_END.isoformat()},
             "attribution": ATTRIBUTION,
             "data_source": {"name": DATASET_NAME, "license": LICENSE, "url": SOURCE_URL},
+            "dispatch": {
+                "name": DISPATCH_NAME,
+                "data_range": {"start": DISPATCH_WINDOW[0].isoformat(), "end": DISPATCH_WINDOW[1].isoformat()},
+                "examples": DISPATCH_EXAMPLES,
+            },
             "examples": EXAMPLES,
             "demo_keys": DEMO_KEYS if settings.demo_keys else None,
             "public_demo": settings.public_demo,
@@ -467,6 +547,10 @@ def create_app(
         if role is None:
             raise HTTPException(401, "Unknown key.")
         return {"role": role}
+
+    @router.get("/inbox-config")
+    def inbox_config(access: Access = Depends(workspace_access)) -> dict[str, str | None]:
+        return {"recipient": inbox.recipient if inbox and access.demo_id is None else None}
 
     @router.post("/demo/session")
     def start_demo(body: DemoLogin, request: Request, response: Response) -> dict[str, str]:
@@ -522,9 +606,26 @@ def create_app(
         limiter.check("demo:comparison_requests", 120)
         return run_demo_comparison(earlier, later, state)
 
+    @router.get("/demo/dispatch")
+    def dispatch_demo(state: DispatchState, response: Response) -> RunRecord:
+        if not settings.public_demo:
+            raise HTTPException(404, "The public demo is unavailable.")
+        response.headers["Cache-Control"] = "no-store"
+        limiter.check("demo:dispatch_runs", 24)
+        if not dispatch_slots.acquire(blocking=False):
+            raise HTTPException(429, "The dispatch demo is busy. Try again shortly.", {"Retry-After": "5"})
+        try:
+            with dataset_database("dispatch") as database:
+                question = (
+                    f"Why did the late-delivery rate change in October 2026 compared with September 2026 for {state}?"
+                )
+                return run_question(question, AgentDeps(database, data_window=DISPATCH_WINDOW), new_request_id())
+        finally:
+            dispatch_slots.release()
+
     @router.post("/requests", status_code=202)
     def ask(body: AskRequest, access: Access = Depends(workspace_access)) -> dict[str, str]:
-        if not settings.db_path.is_file():
+        if body.dataset == "historical" and not settings.db_path.is_file():
             raise HTTPException(503, f"{settings.db_path} does not exist. Run: python scripts/load_real_data.py")
         if access.demo_id is None:
             limiter.check(f"run:{access.role}", settings.run_limit_per_minute)
@@ -535,16 +636,18 @@ def create_app(
         question = body.question.strip()
         demo_job = reserve_demo_job(access)
         try:
-            store.create_request(request_id, question, mode, access.role, access.demo_id)
-            store.audit(access.role, "request_created", request_id, detail={"question": question})
+            store.create_request(request_id, question, mode, access.role, access.demo_id, body.dataset)
+            store.audit(
+                access.role, "request_created", request_id, detail={"question": question, "dataset": body.dataset}
+            )
             if demo_job:
-                queue_demo_job(run_new, request_id, question, None, access.role)
+                queue_demo_job(run_new, request_id, question, None, access.role, body.dataset, True)
             elif chosen:
                 with queue_lock:
                     llm_queue.append(request_id)
-                executor.submit(run_new, request_id, question, chosen, access.role)
+                executor.submit(run_new, request_id, question, chosen, access.role, body.dataset, False)
             else:
-                fast_executor.submit(run_new, request_id, question, None, access.role)
+                fast_executor.submit(run_new, request_id, question, None, access.role, body.dataset, False)
         except Exception:
             if demo_job:
                 demo_slots.release()
@@ -590,6 +693,11 @@ def create_app(
                 edited = SendEmailArgs.model_validate(body.args or {}).model_dump()
             except ValidationError as error:
                 raise HTTPException(422, f"Edited arguments are invalid: {error.errors()[0]['msg']}") from error
+            if inbox and access.demo_id is None and inbox.permits(edited["to"]):
+                if any(edited[field] != approval.proposed_args[field] for field in ("subject", "body")):
+                    raise HTTPException(
+                        422, "Inbox delivery requires the verified report text. Edit its recipient only."
+                    )
         demo_job = reserve_demo_job(access)
         try:
             try:
@@ -598,14 +706,15 @@ def create_app(
                 raise HTTPException(409, str(error)) from error
             detail: dict[str, Any] = {"reason": body.reason, "edited": edited is not None}
             if decided.final_args:
-                detail["policy"] = policy_problems(decided.final_args["to"])
+                policy = inbox.policy if inbox and access.demo_id is None else policy_problems
+                detail["policy"] = policy(decided.final_args["to"])
             store.audit(access.role, f"approval_{decided.status}", decided.request_id, approval_id, detail)
             store.update_request(decided.request_id, status="running")
             decision = {"action": body.action, "decided_by": access.role}
             if demo_job:
-                queue_demo_job(run_resume, decided.request_id, decision, access.role)
+                queue_demo_job(run_resume, decided.request_id, decision, access.role, job["dataset"], True)
             else:
-                fast_executor.submit(run_resume, decided.request_id, decision, access.role)
+                fast_executor.submit(run_resume, decided.request_id, decision, access.role, job["dataset"], False)
         except Exception:
             if demo_job:
                 demo_slots.release()
@@ -636,6 +745,12 @@ def create_app(
         if not settings.public_demo:
             raise HTTPException(404, "The public demo is unavailable.")
         return FileResponse(UI_DIR / "try.html")
+
+    @app.get("/scenario", include_in_schema=False)
+    def dispatch_scenario() -> FileResponse:
+        if not settings.public_demo:
+            raise HTTPException(404, "The public demo is unavailable.")
+        return FileResponse(UI_DIR / "scenario.html")
 
     app.mount(
         "/mock",

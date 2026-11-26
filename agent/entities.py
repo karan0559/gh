@@ -13,7 +13,7 @@ from typing import Literal, cast
 from pydantic import BaseModel, Field
 
 from agent.schemas import Classification, Comparison, Intent
-from tools.dataset import DATA_END, DATA_START, STATE_NAMES, State
+from tools.dataset import HISTORICAL_WINDOW, STATE_NAMES, DataWindow, State
 from tools.metrics import GroupBy, MetricFilters, MetricName, Period
 
 PeriodKind = Literal["quarter", "month", "year", "half", "range", "window"]
@@ -126,7 +126,9 @@ def _plain(text: str) -> str:
 # Full state names, longest first so "Mato Grosso do Sul" wins over "Mato Grosso". Pará is left out: "para" is a
 # common word, so that state is recognised by its code only.
 _STATE_NAMES = sorted(
-    ((_plain(name), code) for code, name in STATE_NAMES.items() if code != "PA"), key=lambda pair: -len(pair[0])
+    [(_plain(name), code) for code, name in STATE_NAMES.items() if code != "PA"]
+    + [("pune", "MH"), ("hyderabad", "TG"), ("bengaluru", "KA"), ("bangalore", "KA")],
+    key=lambda pair: -len(pair[0]),
 )
 
 
@@ -190,35 +192,37 @@ def _range_period(start: datetime.date, end: datetime.date) -> NamedPeriod:
     return NamedPeriod(start=start, end=end, label=f"{start.isoformat()} to {end.isoformat()}", kind="range")
 
 
-def window_period() -> NamedPeriod:
+def window_period(window: DataWindow = HISTORICAL_WINDOW) -> NamedPeriod:
     """The whole analysis window, used when a question names no period."""
-    return NamedPeriod(
-        start=DATA_START, end=DATA_END, label=f"{DATA_START.isoformat()} to {DATA_END.isoformat()}", kind="window"
-    )
+    return NamedPeriod(start=window[0], end=window[1], label=f"{window[0]} to {window[1]}", kind="window")
 
 
-def _within_data(period: Period) -> bool:
-    return DATA_START <= period.start and period.end <= DATA_END
+def _within_data(period: Period, window: DataWindow) -> bool:
+    return window[0] <= period.start and period.end <= window[1]
 
 
-def _latest_quarter(quarter: int) -> NamedPeriod:
+def _latest_quarter(quarter: int, window: DataWindow) -> NamedPeriod:
     """The most recent complete occurrence of a quarter in the data."""
-    for year in range(DATA_END.year, DATA_START.year - 1, -1):
+    for year in range(window[1].year, window[0].year - 1, -1):
         candidate = _quarter_period(year, quarter)
-        if _within_data(candidate):
+        if _within_data(candidate, window):
             return candidate
-    return _quarter_period(DATA_END.year, quarter)
+    return _quarter_period(window[1].year, quarter)
 
 
-def _latest_full_quarter() -> NamedPeriod:
-    """The last quarter that ends inside the data window."""
-    year, quarter = DATA_END.year, (DATA_END.month - 1) // 3 + 1
-    while not _within_data(_quarter_period(year, quarter)):
+def _latest_full_quarter(window: DataWindow) -> NamedPeriod:
+    """The last complete quarter, or the available window if there is no full quarter."""
+    year, quarter = window[1].year, (window[1].month - 1) // 3 + 1
+    candidate = _quarter_period(year, quarter)
+    while candidate.start >= window[0]:
+        if _within_data(candidate, window):
+            return candidate
         year, quarter = (year - 1, 4) if quarter == 1 else (year, quarter - 1)
-    return _quarter_period(year, quarter)
+        candidate = _quarter_period(year, quarter)
+    return window_period(window)
 
 
-def _extract_periods(question: str) -> tuple[list[NamedPeriod], list[str]]:
+def _extract_periods(question: str, window: DataWindow) -> tuple[list[NamedPeriod], list[str]]:
     """Find periods in reading order. Matched text is blanked so a quarter's year is not also read as a year."""
     found: list[tuple[int, NamedPeriod | int]] = []
     assumptions: list[str] = []
@@ -252,14 +256,17 @@ def _extract_periods(question: str) -> tuple[list[NamedPeriod], list[str]]:
     for match in _YEAR.finditer(text):
         found.append((match.start(), _year_period(int(match[1]))))
     for match in _LATEST_QUARTER.finditer(text):
-        latest = _latest_full_quarter()
+        latest = _latest_full_quarter(window)
         found.append((match.start(), latest))
-        assumptions.append(f"Read '{match[0]}' as {latest.label}, the latest full quarter in the data.")
+        detail = "the full available window" if latest.kind == "window" else "the latest full quarter in the data"
+        assumptions.append(f"Read '{match[0]}' as {latest.label}, {detail}.")
     found.sort(key=lambda item: item[0])
-    return _fill_missing_years([item for _, item in found], assumptions), assumptions
+    return _fill_missing_years([item for _, item in found], assumptions, window), assumptions
 
 
-def _fill_missing_years(items: list[NamedPeriod | int], assumptions: list[str]) -> list[NamedPeriod]:
+def _fill_missing_years(
+    items: list[NamedPeriod | int], assumptions: list[str], window: DataWindow
+) -> list[NamedPeriod]:
     """A bare 'Q3' takes the year named elsewhere in the question, or else its latest occurrence in the data."""
     named_years = [item.start.year for item in items if isinstance(item, NamedPeriod)]
     periods: list[NamedPeriod] = []
@@ -269,7 +276,7 @@ def _fill_missing_years(items: list[NamedPeriod | int], assumptions: list[str]) 
         elif named_years:
             periods.append(_quarter_period(named_years[0], item))
         else:
-            latest = _latest_quarter(item)
+            latest = _latest_quarter(item, window)
             periods.append(latest)
             assumptions.append(f"No year was given for Q{item}, so this uses {latest.label}, the latest in the data.")
     return periods
@@ -316,8 +323,8 @@ def previous_period(period: NamedPeriod) -> NamedPeriod:
     return _range_period(end - length, end)
 
 
-def _usable(period: NamedPeriod | None) -> NamedPeriod | None:
-    return period if period is not None and _within_data(period) else None
+def _usable(period: NamedPeriod | None, window: DataWindow) -> NamedPeriod | None:
+    return period if period is not None and _within_data(period, window) else None
 
 
 def _unique(values: list[str]) -> list[str]:
@@ -352,9 +359,9 @@ def _group_by(question: str) -> GroupBy | None:
     return None
 
 
-def extract_entities(question: str) -> Entities:
+def extract_entities(question: str, window: DataWindow = HISTORICAL_WINDOW) -> Entities:
     """Read everything the question states explicitly. Nothing here calls a model."""
-    periods, period_notes = _extract_periods(question)
+    periods, period_notes = _extract_periods(question, window)
     metric, metric_notes = _detect_metric(question)
     group_by = _group_by(question)
     if group_by == "lateness" and metric in ("late_delivery_rate", "on_time_rate", "avg_days_late"):
@@ -362,7 +369,7 @@ def extract_entities(question: str) -> Entities:
     minimum = _MIN_ORDERS.search(question)
     return Entities(
         metric=metric,
-        states=_states(question),
+        states=_states(_EMAIL.sub("", question)),
         periods=periods,
         seller_ids=_unique([value.lower() for value in _SELLER_ID.findall(question)]),
         emails=_unique(_EMAIL.findall(question)),
@@ -408,14 +415,14 @@ def merge_classification(entities: Entities, classification: Classification) -> 
     )
 
 
-def _default_window(entities: Entities, intent: str) -> Entities:
+def _default_window(entities: Entities, intent: str, data_window: DataWindow) -> Entities:
     """No period named: a lookup, a state comparison or a seller question covers the whole analysis window."""
     if entities.periods:
         return entities
     state_gap = intent == "root_cause" and len(entities.states) > 1
     if intent != "kpi_lookup" and not state_gap:
         return entities
-    window = window_period()
+    window = window_period(data_window)
     note = f"No period was named, so this covers the whole analysis window, {window.label}."
     return entities.model_copy(update={"periods": [window], "assumptions": [*entities.assumptions, note]})
 
@@ -429,9 +436,9 @@ def _seller_minimum(entities: Entities) -> Entities:
     )
 
 
-def resolve_periods(entities: Entities, intent: str = "kpi_lookup") -> Entities:
+def resolve_periods(entities: Entities, intent: str = "kpi_lookup", window: DataWindow = HISTORICAL_WINDOW) -> Entities:
     """Work out the exact dates for the question. Baselines outside the data are left empty, not invented."""
-    entities = _seller_minimum(_default_window(entities, intent))
+    entities = _seller_minimum(_default_window(entities, intent, window))
     if not entities.periods:
         return entities
     if len(entities.periods) > 1:
@@ -447,16 +454,16 @@ def resolve_periods(entities: Entities, intent: str = "kpi_lookup") -> Entities:
     return entities.model_copy(
         update={
             "target": target,
-            "baseline": _usable(baseline),
-            "last_year_target": _usable(target_last_year) if target_last_year != baseline else None,
-            "last_year_baseline": _usable(baseline_last_year) if target_last_year != baseline else None,
+            "baseline": _usable(baseline, window),
+            "last_year_target": _usable(target_last_year, window) if target_last_year != baseline else None,
+            "last_year_baseline": _usable(baseline_last_year, window) if target_last_year != baseline else None,
         }
     )
 
 
-def outside_data(entities: Entities) -> list[str]:
+def outside_data(entities: Entities, window: DataWindow = HISTORICAL_WINDOW) -> list[str]:
     """Labels of asked-for periods with no complete coverage in the analysis window."""
-    return [period.label for period in entities.periods if not _within_data(period)]
+    return [period.label for period in entities.periods if not _within_data(period, window)]
 
 
 def is_state_gap(intent: str, entities: Entities) -> bool:

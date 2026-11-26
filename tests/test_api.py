@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from api.app import DEMO_KEYS, UI_DIR, Settings, create_app
+from tools.email import InboxDelivery
 
 QUESTION = "What was the late-delivery rate in Q1 2018?"
 SHARE_INSIDE = "Email the Q1 2018 late-delivery report to cfo@marketplace.example"
@@ -125,6 +129,90 @@ def test_public_comparison_recomputes_the_rate_when_a_visitor_selects_a_state(cl
     assert comparison["params_b"] == ["2018-01-01", "2018-03-31", "RJ"]
     assert "SELECT" in comparison["sql"]
     assert client.get("/v1/demo/late-deliveries", params={"earlier": "2018Q2", "later": "2017Q4"}).status_code == 422
+
+
+def test_dispatch_scenarios_execute_and_verify_against_synthetic_orders(tmp_path):
+    client = make_client(tmp_path, tmp_path / "absent-olist.db")
+    for state, before, after, late_handoff in (
+        ("MH", 12.63, 23.36, 76.83),
+        ("DL", 9.05, 36.88, 7.22),
+        ("TG", 7.69, 6.99, 31.25),
+    ):
+        response = client.get("/v1/demo/dispatch", params={"state": state})
+        assert response.status_code == 200 and "set-cookie" not in response.headers
+        record = response.json()
+        answer = record["response"]
+        assert answer["mode"] == "fixed_plan" and answer["status"] == "answered"
+        assert not answer["needs_human_review"] and answer["usage"]["llm_calls"] == 0
+        assert any(step["node"] == "verify" and step["passed"] for step in record["trace"])
+        assert any(step["node"] == "retrieve" and step["citations"] for step in record["trace"])
+        result = next(call["result"] for call in record["tool_calls"] if call["tool"] == "compare_periods")
+        assert round(result["total"]["value_a"], 2) == before
+        assert round(result["total"]["value_b"], 2) == after
+        stages = [call for call in record["tool_calls"] if call["tool"] == "check_delivery_stage"]
+        assert round(stages[-1]["result"]["total"]["late_orders_with_late_hand_over_pct"], 2) == late_handoff
+        assert any(stages[-1]["evidence_id"] in finding["evidence"] for finding in answer["findings"])
+    assert client.get("/v1/demo/dispatch", params={"state": "BA"}).status_code == 422
+
+
+def test_private_inbox_delivery_requires_approval_and_retries_with_one_key(tmp_path, olist_db_path):
+    inbox = InboxDelivery(
+        api_key=SecretStr("test-provider-key"), sender="reports@example.net", recipient="ops@example.net"
+    )
+    settings = settings_for(tmp_path, olist_db_path).model_copy(update={"demo_keys": False, "inbox": inbox})
+    app = create_app(settings, load_env=False)
+    attempts: list[httpx.Request] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        return httpx.Response(503 if len(attempts) == 1 else 200, json={"id": "provider-reference"})
+
+    app.state.inbox_client_factory = lambda: httpx.Client(transport=httpx.MockTransport(provider))
+    client = TestClient(app)
+    assert client.get("/v1/inbox-config").status_code == 401
+    assert client.get("/v1/inbox-config", headers=ANALYST).json() == {"recipient": inbox.recipient}
+    question = {
+        "question": f"Email the October 2026 late-delivery report to {inbox.recipient}.",
+        "dataset": "dispatch",
+        "use_llm": False,
+    }
+    accepted = client.post("/v1/requests", json=question, headers=ANALYST)
+    assert accepted.status_code == 202
+    job = wait_for(client, accepted.json()["request_id"])
+    assert job["dataset"] == "dispatch"
+    action = pending_action(job)
+    assert not attempts
+    assert decide(client, action["approval_id"], {"action": "approve"}, headers=ANALYST).status_code == 403
+    draft = client.get("/v1/approvals", headers=APPROVER).json()[0]["proposed_args"]
+    altered = {"action": "edit", "args": {**draft, "body": "Unverified replacement text."}}
+    assert decide(client, action["approval_id"], altered).status_code == 422
+    assert decide(client, action["approval_id"], {"action": "approve"}).status_code == 200
+    finished = wait_for(client, job["request_id"], ("done", "error"))
+    assert finished["result"]["response"]["actions"][0]["status"] == "sent"
+    assert decide(client, action["approval_id"], {"action": "approve"}).status_code == 409
+    assert len(attempts) == 2
+    assert {call.headers["Idempotency-Key"] for call in attempts} == {action["approval_id"]}
+    assert all(call.url == "https://api.resend.com/emails" for call in attempts)
+    assert attempts[-1].headers["Authorization"] == "Bearer test-provider-key"
+    payload = json.loads(attempts[-1].content)
+    assert payload["to"] == [inbox.recipient] and payload["from"] == inbox.sender
+    assert "fictional orders" in payload["text"]
+    assert "[Dispatch simulation]" in payload["subject"]
+    approval = client.get("/v1/approvals", headers=APPROVER).json()[0]
+    assert approval["execution"]["channel"] == "inbox"
+
+    guest = TestClient(app, base_url="https://testserver")
+    assert guest.post("/v1/demo/session", json={"role": "analyst"}).status_code == 200
+    assert guest.get("/v1/inbox-config").json() == {"recipient": None}
+    accepted = guest.post("/v1/requests", json=question)
+    guest_id = accepted.json()["request_id"]
+    action = pending_action(wait_for(guest, guest_id, headers={}))
+    assert guest.get("/v1/approvals").json()[0]["policy"]
+    assert guest.post("/v1/demo/session", json={"role": "approver"}).status_code == 200
+    assert decide(guest, action["approval_id"], {"action": "approve"}, headers={}).status_code == 200
+    finished = wait_for(guest, guest_id, ("done", "error"), headers={})
+    assert finished["result"]["response"]["actions"][0]["status"] == "failed"
+    assert len(attempts) == 2
 
 
 def test_public_demo_keeps_each_browser_and_the_private_workspace_isolated(client):

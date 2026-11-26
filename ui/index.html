@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>InsightPilot · Delivery operations</title>
-  <meta name="description" content="Investigate delivery performance on Olist marketplace data, inspect query evidence, and queue reports for approval.">
+  <meta name="description" content="Investigate delivery performance, inspect evidence, and prepare reports for approval.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231f5aa6'/%3E%3Cpath d='M3 11l3-3 2 2 5-5' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/app.css">
 </head>
@@ -35,10 +35,10 @@
 
     <nav class="nav" aria-label="Main">
       <div class="nav-inner">
-        <div class="brand">
+        <a class="brand" href="/overview" aria-label="InsightPilot home">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="brand-name">InsightPilot</span>
-        </div>
+        </a>
         <div class="nav-views">
           <button type="button" class="nav-link" data-view="ask" aria-current="page"><span class="nav-icon nav-icon-analysis" aria-hidden="true"></span>Analysis</button>
           <button type="button" class="nav-link" data-view="approvals"><span class="nav-icon nav-icon-approvals" aria-hidden="true"></span>Approvals <span id="pending-count" class="count" hidden>0</span></button>
@@ -55,19 +55,36 @@
       <div id="view-ask" class="view">
         <div class="workspace-head">
           <h1>Delivery analysis</h1>
-          <p class="intro">Investigate late orders, compare delivery performance, and see how delays relate to reviews.</p>
+          <p class="intro">Investigate delivery issues, inspect the evidence, and prepare reports for approval.</p>
         </div>
         <div class="analysis-grid">
+        <aside id="dataset-panel" class="dataset-panel" aria-labelledby="dataset-title">
+          <h2 id="dataset-title">Data source</h2>
+          <label class="visually-hidden" for="dataset-select">Choose a dataset</label>
+          <select id="dataset-select" class="input dataset-select">
+            <option value="dispatch">Dispatch simulation</option>
+            <option value="historical">Historical Olist orders</option>
+          </select>
+          <p class="dataset-name" id="dataset-name">Bengaluru dispatch simulation</p>
+          <dl class="dataset-meta">
+            <div><dt>Analysis window</dt><dd id="data-range">Loading…</dd></div>
+          </dl>
+          <div class="dataset-source" id="dataset-source" hidden></div>
+        </aside>
         <div class="workbench">
           <form id="ask-form" class="ask" autocomplete="off">
             <div class="field">
               <label for="question" class="label">Question</label>
-              <textarea id="question" class="input" rows="2" maxlength="500" placeholder="e.g. Which states had the most late deliveries?" aria-describedby="question-hint"></textarea>
+              <textarea id="question" class="input" rows="2" maxlength="500" placeholder="e.g. Why did late deliveries to Pune increase?" aria-describedby="question-hint"></textarea>
             </div>
             <div class="composer-footer">
               <p id="question-hint" class="hint">Enter to run · Shift + Enter for a new line</p>
-              <button id="ask-button" class="btn btn-primary" type="submit">Run analysis</button>
+              <div class="composer-actions">
+                <button id="prepare-report" class="btn" type="button" aria-describedby="report-delivery-mode">Prepare report</button>
+                <button id="ask-button" class="btn btn-primary" type="submit">Run analysis</button>
+              </div>
             </div>
+            <p id="report-delivery-mode" class="hint report-mode">Approval required · Demo outbox</p>
           </form>
 
         <section id="welcome" class="view" aria-labelledby="welcome-title">
@@ -112,15 +129,6 @@
         </section>
         </div>
 
-        <aside id="dataset-panel" class="dataset-panel" aria-labelledby="dataset-title">
-          <h2 id="dataset-title">Dataset</h2>
-          <p class="dataset-name" id="dataset-name">Olist marketplace</p>
-          <dl class="dataset-meta">
-            <div><dt>Analysis window</dt><dd id="data-range">Loading…</dd></div>
-            <div><dt>Currency</dt><dd>BRL</dd></div>
-          </dl>
-          <div class="dataset-source" id="dataset-source" hidden></div>
-        </aside>
         </div>
 
         <section class="mobile-only nav-section" aria-labelledby="recent-title-mobile">
@@ -132,10 +140,10 @@
       <section id="view-approvals" class="view" hidden aria-labelledby="approvals-title">
         <div class="workspace-head">
           <h1 id="approvals-title">Approvals</h1>
-          <p class="intro">Review report content and recipients before releasing it to the mock outbox.</p>
+          <p class="intro">Review report content, choose a recipient, and release approved emails.</p>
         </div>
         <div id="approval-list" class="view"></div>
-        <h2>Mock outbox</h2>
+        <h2>Demo outbox</h2>
         <div id="outbox" class="view"></div>
       </section>
 
