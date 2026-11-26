@@ -13,6 +13,21 @@ remains available. The `X-Request-ID` response header ties requests to JSON logs
 3. Run `python -m eval.smoke --base <url>` with `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` configured. Add
    `--llm` to also exercise a live-model response. This test creates requests, approval records and a mock email.
 
+## Send approved reports to a real inbox
+
+1. Create a Resend sending API key and choose a sender address that the account is permitted to use. Add
+   `RESEND_API_KEY`, `INSIGHTPILOT_MAIL_FROM` and `INSIGHTPILOT_MAIL_TO` to the service's environment. Use the
+   single destination you want to receive reports as `INSIGHTPILOT_MAIL_TO`.
+   Inbox delivery requires distinct private InsightPilot analyst and approver keys. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
+2. Enter the private analyst key and select **Prepare report**. Open the same private workspace with the
+   approver key, review the report and confirm the send.
+3. Look for **Accepted by email provider** on the approval and use its message reference to check delivery in Resend.
+   Provider acceptance precedes delivery to the recipient. The approval ID is sent as the idempotency key on retries.
+   [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
+
+Demo sessions and `marketplace.example` reports use the in-app outbox. Inbox delivery uses an exact destination
+match. Changes to that destination apply at the time the report is released.
+
 ## Groq is down or rate-limited
 
 **Signs:** answers are labelled `fixed_plan`; the trace says `LLM unavailable, using fixed plan`; a run takes minutes.

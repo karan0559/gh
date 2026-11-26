@@ -32,13 +32,12 @@ def haversine_km(lat1: float | None, lng1: float | None, lat2: float | None, lng
     return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(a)))
 
 
-ZIP_CENTROIDS = f"""
+ZIP_CENTROIDS = """
 CREATE TABLE zip_centroids AS
 SELECT geolocation_zip_code_prefix AS zip_prefix, AVG(geolocation_lat) AS lat, AVG(geolocation_lng) AS lng,
        COUNT(*) AS source_rows
 FROM geolocation
-WHERE geolocation_lat BETWEEN {BRAZIL_LAT[0]} AND {BRAZIL_LAT[1]}
-  AND geolocation_lng BETWEEN {BRAZIL_LNG[0]} AND {BRAZIL_LNG[1]}
+WHERE geolocation_lat BETWEEN ? AND ? AND geolocation_lng BETWEEN ? AND ?
 GROUP BY geolocation_zip_code_prefix
 """
 
@@ -106,7 +105,7 @@ SELECT
     CASE WHEN p.payment_value IS NOT NULL AND it.order_id IS NOT NULL
           AND ABS(p.payment_value - (it.items_price + it.freight_value)) > {PAYMENT_TOLERANCE} THEN 1 ELSE 0 END
         AS flag_payment_mismatch,
-    CASE WHEN substr(o.order_purchase_timestamp, 1, 7) BETWEEN '{WINDOW_FIRST_MONTH}' AND '{WINDOW_LAST_MONTH}'
+    CASE WHEN substr(o.order_purchase_timestamp, 1, 7) BETWEEN ? AND ?
          THEN 0 ELSE 1 END AS flag_outside_window
 FROM orders o
 LEFT JOIN customers c ON c.customer_id = o.customer_id
@@ -204,13 +203,19 @@ def write_column_metadata(connection: sqlite3.Connection) -> None:
             )
 
 
-def derive_tables(connection: sqlite3.Connection, keep_geolocation: bool = False) -> None:
+def derive_tables(
+    connection: sqlite3.Connection,
+    keep_geolocation: bool = False,
+    *,
+    bounds: tuple[float, float, float, float] = (*BRAZIL_LAT, *BRAZIL_LNG),
+    window: tuple[str, str] = (WINDOW_FIRST_MONTH, WINDOW_LAST_MONTH),
+) -> None:
     """Build the derived tables from the raw ones. The raw geolocation table is profiled, then dropped (D15)."""
     connection.create_function("haversine_km", 4, haversine_km, deterministic=True)
-    connection.execute(ZIP_CENTROIDS)
+    connection.execute(ZIP_CENTROIDS, bounds)
     connection.execute(GEOLOCATION_PROFILE)
     connection.execute(LATEST_REVIEWS)
-    connection.execute(ORDER_FACTS)
+    connection.execute(ORDER_FACTS, window)
     connection.execute(ORDER_DISTANCE)
     connection.execute(ORDER_SELLER_FACTS)
     for statement in INDEXES:

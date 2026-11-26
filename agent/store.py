@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS requests (
     request_id TEXT PRIMARY KEY, question TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, elapsed_seconds REAL,
     trace_json TEXT NOT NULL DEFAULT '[]', result_json TEXT, error TEXT, requested_by TEXT NOT NULL,
-    demo_id TEXT
+    demo_id TEXT, dataset TEXT NOT NULL DEFAULT 'historical'
 );
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, tool TEXT NOT NULL,
@@ -94,6 +94,8 @@ class AppStore:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(requests)")}
             if "demo_id" not in columns:
                 connection.execute("ALTER TABLE requests ADD COLUMN demo_id TEXT")
+            if "dataset" not in columns:
+                connection.execute("ALTER TABLE requests ADD COLUMN dataset TEXT NOT NULL DEFAULT 'historical'")
             connection.execute("CREATE INDEX IF NOT EXISTS requests_demo_id ON requests (demo_id)")
 
     @contextmanager
@@ -109,15 +111,21 @@ class AppStore:
     # Requests
 
     def create_request(
-        self, request_id: str, question: str, mode: str, requested_by: str, demo_id: str | None = None
+        self,
+        request_id: str,
+        question: str,
+        mode: str,
+        requested_by: str,
+        demo_id: str | None = None,
+        dataset: str = "historical",
     ) -> None:
         stamp = now()
         with self._connect() as connection:
             connection.execute(
                 "INSERT INTO requests (request_id, question, mode, status, created_at, updated_at, "
-                "requested_by, demo_id) "
-                "VALUES (?, ?, ?, 'running', ?, ?, ?, ?)",
-                (request_id, question, mode, stamp, stamp, requested_by, demo_id),
+                "requested_by, demo_id, dataset) "
+                "VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)",
+                (request_id, question, mode, stamp, stamp, requested_by, demo_id, dataset),
             )
 
     def update_request(self, request_id: str, **fields: Any) -> None:
@@ -144,6 +152,7 @@ class AppStore:
             "request_id": row["request_id"],
             "question": row["question"],
             "mode": row["mode"],
+            "dataset": row["dataset"],
             "status": row["status"],
             "elapsed_seconds": row["elapsed_seconds"],
             "trace": json.loads(row["trace_json"]),

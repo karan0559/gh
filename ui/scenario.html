@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Investigate a simulated delivery incident and see the tools InsightPilot uses to verify its answer.">
+  <meta name="theme-color" content="#ffffff">
+  <title>Dispatch investigation | InsightPilot</title>
+  <link rel="preload" href="/static/overview/host-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/overview/landing.css">
+  <link rel="stylesheet" href="/static/overview/try.css">
+  <link rel="stylesheet" href="/static/overview/scenario.css">
+  <script src="/static/overview/scenario.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to investigation</a>
+  <header class="wrap trial-header">
+    <a class="wordmark" href="/overview">
+      <span class="wordmark-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>InsightPilot</span>
+    </a>
+    <a class="text-link" id="dispatch-workspace" href="/?dataset=dispatch">Open workspace</a>
+  </header>
+  <main class="wrap trial-main" id="main" tabindex="-1">
+    <div class="section-heading trial-heading">
+      <p class="scenario-context">Bengaluru dispatch · Synthetic orders</p>
+      <h1>Where did deliveries get stuck?</h1>
+      <p>Review September and October deliveries from Bengaluru. Pick a destination to see whether sellers handed parcels over late or shipments spent longer in transit.</p>
+    </div>
+    <div class="trial-grid scenario-grid">
+      <form id="dispatch-form" class="trial-panel">
+        <h2>Your investigation</h2>
+        <div class="trial-field scenario-destination">
+          <label for="destination">Delivery destination</label>
+          <select name="destination" id="destination">
+            <option value="MH">Pune</option>
+            <option value="DL">Delhi</option>
+            <option value="TG">Hyderabad</option>
+          </select>
+        </div>
+        <p class="scenario-label">Business request</p>
+        <p class="scenario-question" id="dispatch-question">Why did the late-delivery rate change in October 2026 compared with September 2026 for Pune?</p>
+        <button class="button button-primary" id="dispatch-button" type="submit">Run investigation</button>
+        <p class="trial-error" id="dispatch-error" role="alert" hidden></p>
+        <noscript><p>Enable JavaScript to run the investigation.</p></noscript>
+        <p class="scenario-footnote">Fictional orders include delivery promises, handoff and arrival times, cancellations and customer ratings.</p>
+      </form>
+      <section class="trial-panel trial-output" aria-labelledby="dispatch-title">
+        <h2 id="dispatch-title">Investigation result</h2>
+        <p id="dispatch-status" class="trial-muted" role="status">Run the investigation to see the result and how InsightPilot reached it.</p>
+        <div id="dispatch-result" hidden>
+          <dl id="dispatch-metrics" class="scenario-metrics"></dl>
+          <p id="dispatch-answer" class="scenario-answer"></p>
+          <details id="dispatch-evidence" class="trial-evidence">
+            <summary>See the delivery-stage evidence</summary>
+            <p id="dispatch-stage" class="trial-muted"></p>
+            <pre id="dispatch-sql"></pre>
+          </details>
+        </div>
+      </section>
+    </div>
+    <section class="scenario-trace" aria-labelledby="dispatch-workflow-title">
+      <div>
+        <h2 id="dispatch-workflow-title">What the orchestrator does</h2>
+        <p>The LangGraph workflow directs the work from request to answer. It identifies what you’re asking, retrieves the delivery playbook, calls the tools, and checks the draft against their results.</p>
+        <p>This case uses the fixed playbook. In the full workspace, the language model can help plan follow-up checks and draft the answer. Sharing a report pauses the workflow for an approver.</p>
+        <a class="text-link" href="/try">Compare historical Olist deliveries</a>
+      </div>
+      <div id="dispatch-run" hidden>
+        <h3>Steps from this run</h3>
+        <ol id="dispatch-steps"></ol>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

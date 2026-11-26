@@ -14,7 +14,7 @@
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header">
-    <p class="announcement">The Olist demo is live</p>
+    <p class="announcement">Practice with the Bengaluru dispatch simulation</p>
     <div class="wrap header-layout">
       <a class="wordmark" href="/overview">
         <span class="wordmark-icon" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -50,24 +50,24 @@
         <h1 id="hero-title">Find where deliveries<br class="desktop-break"> fell behind.</h1>
         <p class="hero-intro">Ask about late orders, compare states and sellers, and inspect the query behind each finding.</p>
         <div class="actions">
-          <a class="button button-primary" href="/try">Try a live comparison</a>
+          <a class="button button-primary" href="/scenario">Investigate a sample incident</a>
           <a class="button button-secondary" href="/">Open workspace</a>
         </div>
-        <p class="trust">Uses public Olist marketplace data</p>
+        <p class="trust"><a href="/try">Try a live comparison</a> using historical Olist data.</p>
       </div>
       <figure class="browser-frame">
         <div class="browser-chrome" aria-hidden="true"><i></i><i></i><i></i></div>
         <picture>
-          <source media="(max-width: 510px)" srcset="/static/overview/workspace-comparison-mobile.webp" width="460" height="551">
-          <img src="/static/overview/workspace-comparison.webp" width="980" height="914" fetchpriority="high"
-            alt="InsightPilot workspace showing its evidence checks and a late-delivery rate of 8.69% in Q4 2017 and 12.88% in Q1 2018.">
+          <source media="(max-width: 510px)" srcset="/static/overview/dispatch-run-mobile.png" width="836" height="1088">
+          <img src="/static/overview/dispatch-run.png" width="900" height="594" fetchpriority="high"
+            alt="InsightPilot workspace showing the evidence checks and late-delivery rates for a simulated Pune dispatch investigation.">
         </picture>
       </figure>
       <dl class="metrics">
-        <div><dt>Marketplace orders</dt><dd>99,441</dd></div>
-        <div><dt>Delivery metrics</dt><dd>12</dd></div>
-        <div><dt>Analysis window</dt><dd>20&nbsp;mo</dd></div>
-        <div><dt>Public smoke checks</dt><dd>22/22</dd></div>
+        <div><dt>Simulated orders</dt><dd>1,749</dd></div>
+        <div><dt>Dispatch lanes</dt><dd>3</dd></div>
+        <div><dt>Simulation window</dt><dd>2&nbsp;mo</dd></div>
+        <div><dt>Historical orders</dt><dd>99,441</dd></div>
       </dl>
     </section>
 
@@ -131,7 +131,7 @@ GROUP BY customer_state</code></pre>
       <article class="feature-row">
         <div class="feature-copy">
           <h3>Keep report approvals with people</h3>
-          <p>An analyst can propose a report. A separate approver reviews the content and recipients, and InsightPilot records the decision and the mock delivery in the audit log.</p>
+          <p>An analyst can propose a report. An approver reviews its content and recipient. The audit log records the decision and the result of the send.</p>
           <a class="text-link" href="/?view=approvals">Open the approval queue</a>
         </div>
         <div class="feature-visual approval-graphic">
@@ -166,7 +166,7 @@ GROUP BY customer_state</code></pre>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">3</span>
-          <div><h3>Decide what to share</h3><p>Propose a report if it’s useful. An approver checks the recipient and content before it reaches the mock outbox.</p></div>
+          <div><h3>Decide what to share</h3><p>An approver checks the report and recipient. The demo records the send in its outbox.</p></div>
         </li>
       </ol>
     </section>
@@ -210,7 +210,7 @@ GROUP BY customer_state</code></pre>
           <p class="price">$0 <span>for demo access</span></p>
           <p>Choose a role in your own demo workspace on the running app.</p>
           <a class="button button-primary" href="https://insightpilot-wory.onrender.com/">Open hosted workspace</a>
-          <ul><li>Olist data loaded</li><li>Analyst and approver roles</li><li>Private access with a workspace key</li></ul>
+          <ul><li>Dispatch simulation and historical data</li><li>Analyst and approver roles</li><li>Private access with a workspace key</li></ul>
         </article>
         <article class="plan">
           <div class="plan-title"><h3>Team deployment</h3></div>
@@ -229,10 +229,10 @@ GROUP BY customer_state</code></pre>
       </div>
       <div class="faq-list">
         <details open><summary>How do I sign in?</summary><p>Choose Analyst or Approver to start a demo. Your browser remembers your choice for seven days. To reach the private workspace, choose <strong>Use a workspace key</strong> and enter the key your project owner gave you.</p></details>
-        <details><summary>Which dataset does InsightPilot use?</summary><p>The demo uses the public Olist Brazilian E-Commerce dataset. Its analysis window runs from January 2017 through August 2018, and currency figures use Brazilian reais.</p></details>
+        <details><summary>Which dataset does InsightPilot use?</summary><p>The default workspace uses fictional Bengaluru dispatch orders from September and October 2026. Switch to historical Olist orders for an analysis of the real Brazilian marketplace dataset.</p></details>
         <details><summary>What does an evidence check verify?</summary><p>It checks numbers, dates, and citations against the tool results. You can open the evidence to assess the interpretation and the limits of the data.</p></details>
         <details><summary>Can I run it without an LLM key?</summary><p>Yes. The fixed plan uses the same governed tools. Leave the provider unconfigured locally, or switch off <strong>Use LLM</strong> in the workspace.</p></details>
-        <details><summary>What happens after an approver confirms a report?</summary><p>InsightPilot checks the recipient policy and records the permitted message in its mock outbox. The corresponding decision appears in the audit log.</p></details>
+        <details><summary>What happens after an approver confirms a report?</summary><p>InsightPilot checks the recipient policy and resumes the workflow. In the demo, it records the message in the outbox. A configured private workspace can deliver to its designated inbox.</p></details>
         <details><summary>Can I deploy it myself?</summary><p>Yes. The repository includes a Docker image definition, a local Compose configuration, and a runbook for readiness, role keys, and storage.</p></details>
       </div>
     </section>

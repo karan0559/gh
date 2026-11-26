@@ -40,7 +40,7 @@ from agent.registry import ToolCall, execute_tool, execute_with_retries, schema_
 from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, PlannedStep, UsageSummary
 from agent.store import AppStore
 from agent.verify import Problem, Verification, verify_draft
-from tools.dataset import DATA_END, DATA_START
+from tools.dataset import DISPATCH_WINDOW, HISTORICAL_WINDOW, DataWindow
 from tools.email import SendEmailArgs, policy_problems
 from tools.errors import ToolError
 
@@ -100,6 +100,8 @@ class AgentDeps:
     requested_by: str = "analyst"
     fault_rate: float = 0.0  # share of tool attempts that fail on purpose, for the failure-injection evaluation
     fault_seed: int = 0
+    data_window: DataWindow = HISTORICAL_WINDOW
+    recipient_policy: Callable[[list[str]], list[str]] = policy_problems
 
 
 def _usage_update(tally: TokenUsage) -> dict[str, int]:
@@ -151,11 +153,16 @@ class AgentNodes:
     def _planning_system(self) -> str:
         if self._schema_hint is None:
             self._schema_hint = schema_hint(self.deps.db_path)
-        return prompts.planning_system(self._schema_hint)
+        system = prompts.planning_system(self._schema_hint)
+        if self.deps.data_window == DISPATCH_WINDOW:
+            system = system.replace("real Olist data, Brazil", "synthetic Bengaluru dispatch data, India")
+            system = system.replace("Currency is BRL.", "Use operational metrics and omit currency totals.")
+        return system
 
     def interpret(self, state: AgentState) -> dict[str, Any]:
         question = state["question"]
-        entities = extract_entities(question)
+        window = self.deps.data_window
+        entities = extract_entities(question, window)
         blocked = injection_reason(question)
         if blocked:
             return {
@@ -183,10 +190,13 @@ class AgentNodes:
         if mode == "llm" and explicit_definition:
             mode, note = "fixed_plan", "Used the glossary for this definition or policy question."
         elif mode == "llm":
+            system = prompts.INTERPRET_SYSTEM
+            if window == DISPATCH_WINDOW:
+                system = system.replace("Brazilian state code such as SP or RJ", "Indian state code such as MH or DL")
             try:
                 classification = ask_json(
                     self.deps.provider,  # type: ignore[arg-type]
-                    prompts.INTERPRET_SYSTEM,
+                    system,
                     prompts.interpret_user(question),
                     Classification,
                     "fast",
@@ -227,7 +237,7 @@ class AgentNodes:
                         ],
                     }
                 )
-        resolved = resolve_periods(merge_classification(entities, classification), classification.intent)
+        resolved = resolve_periods(merge_classification(entities, classification), classification.intent, window)
         ranked_lateness = (
             classification.intent == by_rules.intent == "kpi_lookup"
             and entities.metric == "late_delivery_rate"
@@ -258,8 +268,7 @@ class AgentNodes:
         early = self._early_answer(classification, resolved, share)
         return {**update, "early_answer": early} if early else update
 
-    @staticmethod
-    def _early_answer(classification: Classification, entities: Entities, share: bool) -> dict[str, Any] | None:
+    def _early_answer(self, classification: Classification, entities: Entities, share: bool) -> dict[str, Any] | None:
         """Answers that need no tools."""
         if share and not entities.emails:
             return {
@@ -274,11 +283,17 @@ class AgentNodes:
                 "clarifying_question": "Could you rephrase it as a question about deliveries, reviews, "
                 "cancellations, orders or policies, with a period such as 'Q1 2018'?",
             }
-        unavailable = outside_data(entities)
+        window = self.deps.data_window
+        if window == DISPATCH_WINDOW and entities.metric == "gmv":
+            return {
+                "status": "not_supported",
+                "summary": "The dispatch simulation supports delivery, order and review metrics.",
+            }
+        unavailable = outside_data(entities, window)
         if unavailable:
             return {
                 "status": "no_data",
-                "summary": f"No data for {', '.join(unavailable)}. The analysis window is {DATA_START} to {DATA_END}.",
+                "summary": f"No data for {', '.join(unavailable)}. The analysis window is {window[0]} to {window[1]}.",
             }
         question = missing_entity_question(classification.intent, entities)
         if question:
@@ -292,7 +307,7 @@ class AgentNodes:
         if needs_baseline and entities.baseline is None and not is_state_gap(classification.intent, entities):
             return {
                 "status": "no_data",
-                "summary": f"There is no earlier period to compare with. The analysis window starts on {DATA_START}.",
+                "summary": f"There is no earlier period to compare with. The analysis window starts on {window[0]}.",
             }
         return None
 
@@ -572,7 +587,10 @@ class AgentNodes:
             )
             return _with_action(response, action, {"node": "propose_action", "status": "not_sent"})
         args = _email_args(state, response)
-        policy = policy_problems(args.to)
+        if self.deps.data_window == DISPATCH_WINDOW:
+            args.subject = f"[Dispatch simulation] {args.subject}"[:200]
+            args.body = f"Dispatch simulation using fictional orders.\n\n{args.body}"[:20_000]
+        policy = self.deps.recipient_policy(args.to)
         if self.deps.store is None:
             detail = "Approval needs the web app (python -m api). Nothing was sent."
             action = Action(tool="send_report_email", status="not_available", detail=detail)

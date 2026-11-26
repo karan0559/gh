@@ -54,7 +54,7 @@ function showResult(data, labels, region, stateCode) {
     `${labels[0]} parameters: ${data.params_a.join(", ")}. ${labels[1]} parameters: ${data.params_b.join(", ")}.`;
   document.getElementById("query-evidence").open = false;
   const question = `Compare the late-delivery rate in ${labels[0]} and ${labels[1]}${stateCode ? ` for ${stateCode}` : ""}.`;
-  document.getElementById("continue-analysis").href = `/?${new URLSearchParams({ q: question, llm: "0" })}`;
+  document.getElementById("continue-analysis").href = `/?${new URLSearchParams({ dataset: "historical", q: question, llm: "0" })}`;
   result.hidden = false;
 }
 

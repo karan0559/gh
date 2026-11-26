@@ -213,8 +213,12 @@ def _add_order(
 
 
 def write_fixture(out_dir: Path, orders_per_day: float = 4.0, seed: int = SEED) -> Path:
+    return write_rows(out_dir, build_rows(orders_per_day, seed))
+
+
+def write_rows(out_dir: Path, tables: dict[str, tuple[list[str], list[list[object]]]]) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    for name, (header, rows) in build_rows(orders_per_day, seed).items():
+    for name, (header, rows) in tables.items():
         with (out_dir / name).open("w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)
             writer.writerow(header)
