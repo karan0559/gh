@@ -47,7 +47,6 @@ section[tabindex]:focus { outline: none; }
 .wrap { width: min(calc(100% - 2 * var(--gutter)), var(--container)); margin-inline: auto; }
 .section { padding-block: var(--section-top) var(--section-bottom); }
 .section-heading { display: grid; align-content: start; gap: 12px; max-width: 39rem; }
-.center-heading { justify-items: center; margin-inline: auto; text-align: center; }
 .section-heading p, .feature-copy p { max-width: 51ch; color: var(--body); }
 h1, h2, h3 { font-weight: 500; text-wrap: balance; }
 h1 { font-size: 3rem; line-height: 1.08; letter-spacing: -0.049em; }
@@ -168,17 +167,6 @@ h3 { font-size: 1.5rem; line-height: 1.22; letter-spacing: -0.031em; }
 .quote-grid figcaption { display: flex; align-items: center; gap: 9px; font-size: 0.875rem; font-weight: 600; }
 .avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-surface); color: var(--ink); font-size: 0.75rem; font-weight: 600; }
 
-.plan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
-.plan { display: grid; grid-template-rows: auto auto minmax(3.1em, auto) auto 1fr; align-content: start; gap: 12px; padding: clamp(18px, 2.7vw, 32px); border: 1px solid var(--hairline); border-radius: var(--surface-radius); }
-.plan-recommended { border-color: var(--accent); background: var(--accent-surface); }
-.plan-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 30px; }
-.plan h3 { font-size: 1.25rem; font-weight: 600; }
-.recommended { padding: 2px 8px; border: 1px solid #b8c5ed; border-radius: var(--pill); background: var(--page); color: var(--body); font-size: 0.8125rem; font-weight: 600; }
-.price { font-size: 2rem; font-weight: 500; line-height: 1.1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.price span { margin-left: 4px; color: var(--body); font-size: 0.875rem; font-weight: 400; letter-spacing: 0; }
-.plan > p:not(.price), .plan li { color: var(--body); }
-.plan ul { display: grid; gap: 7px; align-content: start; padding-left: 1.05em; margin-top: 4px; font-size: 0.9375rem; }
-.plan li::marker { color: var(--accent); }
 
 .faq-list { display: grid; gap: 7px; }
 .faq-list details { overflow: clip; border: 1px solid var(--hairline); border-radius: var(--surface-radius); }
@@ -252,8 +240,6 @@ h3 { font-size: 1.5rem; line-height: 1.22; letter-spacing: -0.031em; }
   .approval-flow li { padding: 7px 6px; }
   .quote-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .quote-feature { grid-column: auto; }
-  .plan-grid { grid-template-columns: minmax(0, 1fr); }
-  .plan { grid-template-rows: auto; }
   .closing { padding-block: 36px; }
   .closing-layout { align-items: flex-start; flex-direction: column; gap: 16px; }
   .site-footer { padding-top: 38px; }

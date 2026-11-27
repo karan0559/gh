@@ -55,7 +55,7 @@
       <div id="view-ask" class="view">
         <div class="workspace-head">
           <h1>Delivery analysis</h1>
-          <p class="intro">Investigate delivery issues, inspect the evidence, and prepare reports for approval.</p>
+          <p class="intro" id="analysis-intro">Investigate delivery issues, inspect the evidence, and prepare reports for approval.</p>
         </div>
         <div class="analysis-grid">
         <aside id="dataset-panel" class="dataset-panel" aria-labelledby="dataset-title">
@@ -64,14 +64,16 @@
           <select id="dataset-select" class="input dataset-select">
             <option value="dispatch">Dispatch simulation</option>
             <option value="historical">Historical Olist orders</option>
+            <option value="upload">Upload a delivery CSV</option>
           </select>
           <p class="dataset-name" id="dataset-name">Bengaluru dispatch simulation</p>
-          <dl class="dataset-meta">
+          <dl class="dataset-meta" id="dataset-window">
             <div><dt>Analysis window</dt><dd id="data-range">Loading…</dd></div>
           </dl>
           <div class="dataset-source" id="dataset-source" hidden></div>
         </aside>
         <div class="workbench">
+          <div id="agent-workbench" class="view">
           <form id="ask-form" class="ask" autocomplete="off">
             <div class="field">
               <label for="question" class="label">Question</label>
@@ -127,6 +129,58 @@
           <section id="tab-trace" role="tabpanel" aria-labelledby="tab-btn-trace" class="section" tabindex="0" hidden></section>
           <section id="tab-tools" role="tabpanel" aria-labelledby="tab-btn-tools" class="section" tabindex="0" hidden></section>
         </section>
+          </div>
+
+          <section id="upload-workbench" class="view" aria-labelledby="upload-title" hidden>
+            <form id="delivery-upload" class="ask">
+              <div>
+                <h2 id="upload-title">Analyze a delivery CSV</h2>
+                <p class="muted">Check on-time performance from your own orders. Your file stays in this tab.</p>
+              </div>
+              <div class="field">
+                <label for="delivery-file" class="label">Delivery CSV</label>
+                <input id="delivery-file" class="input upload-file" type="file" accept=".csv,text/csv" aria-describedby="upload-requirements">
+                <p class="hint" id="upload-requirements">UTF-8 CSV with one row per order. Limit 5 MB and 10,000 orders.</p>
+              </div>
+              <details class="upload-format">
+                <summary>Required columns and date format</summary>
+                <p>Include <code>order_id</code>, <code>promised_date</code>, and <code>delivered_date</code>. Use <code>YYYY-MM-DD</code> and leave the delivery date blank when it is unknown. Add <code>destination</code> for a breakdown.</p>
+              </details>
+              <div class="upload-actions">
+                <button id="analyze-upload" class="btn btn-primary" type="submit" disabled>Analyze CSV</button>
+                <button id="sample-upload" class="btn" type="button">Use sample data</button>
+                <a class="upload-link" href="/static/delivery-template.csv" download>Download CSV template</a>
+              </div>
+              <p id="upload-status" class="hint" role="status" hidden></p>
+              <p id="upload-error" class="field-error" role="alert" hidden></p>
+            </form>
+
+            <section id="upload-result" class="view" aria-labelledby="upload-result-title" hidden>
+              <div class="upload-result-heading">
+                <div>
+                  <h2 id="upload-result-title">Delivery performance</h2>
+                  <p id="upload-result-source" class="muted"></p>
+                </div>
+                <button id="clear-upload" class="btn" type="button">Clear data</button>
+              </div>
+              <dl id="upload-metrics" class="upload-metrics"></dl>
+              <p id="upload-coverage" class="muted"></p>
+              <details class="upload-format">
+                <summary>How the rate is calculated</summary>
+                <p>A delivery is late when its delivery date is after its promised date. The late rate divides late orders by delivered orders. Delivery on the promised date counts as on time.</p>
+              </details>
+              <section id="upload-breakdown" class="section" aria-labelledby="upload-breakdown-title" hidden>
+                <h3 id="upload-breakdown-title">By destination</h3>
+                <div class="table-wrap" tabindex="0" role="region" aria-label="Delivery breakdown by destination">
+                  <table class="upload-table">
+                    <caption id="upload-group-scope"></caption>
+                    <thead><tr><th scope="col">Destination</th><th scope="col" class="n">Delivered</th><th scope="col" class="n">Late</th><th scope="col" class="n">Late rate</th></tr></thead>
+                    <tbody id="upload-group-rows"></tbody>
+                  </table>
+                </div>
+              </section>
+            </section>
+          </section>
         </div>
 
         </div>
@@ -197,5 +251,6 @@
   </dialog>
 
   <script src="/static/app.js" defer></script>
+  <script src="/static/delivery-upload.js" defer></script>
 </body>
 </html>

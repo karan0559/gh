@@ -1,13 +1,26 @@
 # InsightPilot demo script (about 6 minutes)
 
-Use the fixed plan on the current Olist build for the six-minute walkthrough. The figures below come from that path.
-Show a separate live-model run if time permits, with its mode and evidence visible.
+## Public walkthrough
+
+1. Open the [Bengaluru dispatch simulation](https://insightpilot-wory.onrender.com/scenario). Run Pune, then Delhi.
+   Pune's late-delivery rate rose from 12.63% to 23.36%, and 76.83% of October's late deliveries also had a late
+   seller handoff. For Delhi, average time in transit rose from 4.46 to 5.69 days. These results use fictional orders.
+2. Open **See the delivery-stage evidence** and point out the **Steps from this run**. The steps show how LangGraph
+   interpreted the request, retrieved guidance, ran the queries and checked the answer.
+3. Open the [workspace](https://insightpilot-wory.onrender.com/), choose **Start as analyst**, and click **Prepare report**.
+   Switch to **Approver**, review the report, and confirm the send. Show the single message in **Demo outbox**
+   and the corresponding decision in **Audit log**.
+4. Open [Historical Olist deliveries](https://insightpilot-wory.onrender.com/try) to show real data alongside the
+   simulation. For a live inbox demonstration, follow the private workspace setup in the [runbook](RUNBOOK.md#send-approved-reports-to-a-real-inbox).
+
+## Historical Olist walkthrough
+
+Choose **Historical Olist orders** in the workspace and use the fixed plan for the walkthrough below. Show a
+separate live-model run from the private workspace if time permits, with its mode and evidence visible.
 
 ## Before you start (5 minutes ahead)
 
-1. Load the data once with `python scripts/load_real_data.py`, run `python -m api` and open http://127.0.0.1:8000.
-   - The public Render service still advertised the synthetic dataset on 25 Nov 2026. After deploying Olist, run
-     `python -m eval.smoke --base <your URL>` with both role keys set as `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY`.
+1. Open the hosted workspace, or load the data locally with `python scripts/load_real_data.py` and run `python -m api`.
    - Open Render at least a minute early if using it. Idle spin-down, restart or redeploy clears the approval queue,
      audit log and mock outbox on the free tier.
 2. The top bar identifies the configured provider or shows **fixed plan only**. Each answer reports the mode it used.
@@ -67,7 +80,7 @@ Ask: **"Why are deliveries to RJ late so much more often than deliveries to MG?"
 | The LLM is rate-limited | Turn **Use LLM** off. The fixed plan gives the same verified numbers. |
 | Render is asleep or down | Run it locally (`python -m api`), or play the backup video. |
 | "Which parts did AI write?" | Answer honestly. Whether AI use must be disclosed is open question 6 in `docs/PLAN.md`; confirm it with Incedo before the review. |
-| "Is the data real?" | Yes: Olist, CC BY-NC-SA 4.0, non-commercial use with attribution. The UI shows the attribution. |
+| "Is the data real?" | Bengaluru dispatch orders are fictional. Historical Olist orders are real and the workspace shows their attribution. |
 
 ## Recording the backup video (free tools on Windows 11)
 
