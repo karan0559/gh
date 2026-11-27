@@ -233,6 +233,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .workspace-head h1 { font-size: clamp(32px, 3.5vw, 46px); line-height: 1.1; font-weight: 600; letter-spacing: -0.045em; }
 .analysis-grid { display: grid; align-items: start; grid-template: "workbench dataset" / minmax(0, 1fr) 296px; gap: var(--s6); }
 .workbench { grid-area: workbench; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--s6); }
+#agent-workbench { gap: var(--s6); }
 .ask { display: grid; gap: var(--s4); padding: clamp(16px, 2.5vw, 24px); border: 1px solid var(--divider); border-radius: var(--radius); background: var(--surface); }
 .ask label { color: var(--text); }
 .ask textarea { width: 100%; resize: none; min-height: 76px; max-height: 160px; padding: var(--s2) var(--s3); font-size: var(--fs-lead); line-height: var(--lh); }
@@ -266,6 +267,34 @@ tbody tr:last-child td { border-bottom: 0; }
 .dataset-meta dd { margin: 0; font-weight: 600; }
 .dataset-source { display: grid; gap: var(--s1); margin-top: var(--s4); overflow-wrap: anywhere; }
 .dataset-source a { width: fit-content; color: var(--accent); text-underline-offset: 3px; }
+
+/* CSV analysis */
+.upload-file { width: 100%; min-width: 0; padding: 5px; }
+.upload-file::file-selector-button {
+  margin-right: var(--s2); padding: 6px 10px; border: 0; border-radius: var(--radius-sm);
+  background: var(--subtle); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.upload-file::file-selector-button:hover { background: var(--accent-weak); }
+.upload-format summary { color: var(--accent); cursor: pointer; width: fit-content; font-weight: 600; }
+.upload-format p { margin-top: var(--s2); color: var(--text-2); }
+.upload-actions, .upload-result-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.upload-result-heading { justify-content: space-between; }
+.upload-result-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.upload-link { color: var(--accent); font-weight: 600; text-underline-offset: 3px; padding: 8px; }
+#upload-result { padding: clamp(16px, 2.5vw, 24px); background: var(--surface); border: 1px solid var(--divider); border-radius: var(--radius); }
+.upload-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); margin: 0; }
+.upload-metrics > div { padding: var(--s2) var(--s3); background: var(--subtle); border-radius: var(--radius-sm); }
+.upload-metrics dt { color: var(--text-2); font-size: var(--fs-label); }
+.upload-metrics dd { margin: 0; font-weight: 600; font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.upload-table th[scope="row"] { background: var(--surface); white-space: normal; overflow-wrap: anywhere; }
+#upload-breakdown { min-width: 0; }
+.layout[data-csv-view] .topbar :is(.segmented, .switch, .status-detail, #access-button) { display: none; }
+.layout[data-csv-view] .nav-section { display: none; }
+
+@media (max-width: 540px) {
+  .upload-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .upload-table th, .upload-table td { padding-inline: 6px; }
+}
 
 /* Run */
 .run-head { display: flex; flex-direction: column; gap: var(--s1); }
@@ -383,6 +412,7 @@ dialog .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s2
 @media (max-width: 720px) {
   .layout { grid-template-areas: "topbar" "nav" "main"; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; }
   .topbar { position: static; padding: var(--s2) var(--s4); gap: var(--s2) var(--s3); display: grid; grid-template: "brand status access" "role model theme" / minmax(0, 1fr) auto auto; }
+  .layout[data-csv-view] .topbar { grid-template: "brand status theme" / minmax(0, 1fr) auto auto; }
   .topbar-location { grid-area: brand; }
   .topbar-right { display: contents; }
   .topbar-brand { display: inline; font-size: var(--fs-lead); font-weight: 650; }

@@ -276,7 +276,7 @@ async function loadConfig() {
     if (data.demo_role) {
       auth.visitor = true;
       setRole(data.demo_role);
-    } else {
+    } else if (activeDataset !== "upload") {
       await offerAccess();
     }
   } catch (error) {
@@ -286,14 +286,29 @@ async function loadConfig() {
 }
 
 function setDataset(value) {
-  if (!config.datasets) return;
-  activeDataset = value === "historical" || !config.datasets.dispatch ? "historical" : "dispatch";
-  const data = config.datasets[activeDataset];
+  const upload = value === "upload";
+  if (!config.datasets && !upload) return;
+  activeDataset = upload ? "upload" : value === "historical" || !config.datasets.dispatch ? "historical" : "dispatch";
   $("dataset-select").value = activeDataset;
+  $("agent-workbench").hidden = upload;
+  $("upload-workbench").hidden = !upload;
+  $("dataset-window").hidden = upload;
+  $("use-llm").disabled = upload || auth.visitor || !config.llm;
+  $("analysis-intro").textContent = upload
+    ? "See delivery counts, late rates, and a breakdown by destination from your own data."
+    : "Investigate delivery issues, inspect the evidence, and prepare reports for approval.";
+  syncAnalysisControls();
+  const source = clear($("dataset-source"));
+  if (upload) {
+    $("dataset-name").textContent = "Your delivery data";
+    source.textContent = "Clear the data or close the tab to remove the results.";
+    source.hidden = false;
+    return;
+  }
+  const data = config.datasets[activeDataset];
   $("dataset-name").textContent = data.name;
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   $("data-range").textContent = `${date.format(new Date(data.data_range.start))} – ${date.format(new Date(data.data_range.end))}`;
-  const source = clear($("dataset-source"));
   if (activeDataset === "dispatch") {
     source.textContent = "Fictional shipment records for Pune, Delhi and Hyderabad. Dates follow the simulation clock.";
   } else if (data.data_source?.url?.startsWith("https://www.kaggle.com/")) {
@@ -311,6 +326,13 @@ function setDataset(value) {
   renderExamples(data.examples);
 }
 
+function syncAnalysisControls() {
+  const analysis = !$("view-ask").hidden;
+  const local = activeDataset === "upload" && analysis;
+  document.querySelector(".layout").toggleAttribute("data-csv-view", local);
+  if (analysis) $("workspace-section").textContent = local ? "CSV analysis" : "Analysis";
+}
+
 async function refreshInbox() {
   reportInbox = null;
   if (auth.signedIn && !auth.visitor && !auth.keys) {
@@ -322,6 +344,7 @@ async function refreshInbox() {
 }
 
 async function prepareReport() {
+  if (activeDataset === "upload") return;
   if (!auth.signedIn && !await offerAccess()) return;
   await refreshInbox();
   const recipient = reportInbox || "ops-leads@marketplace.example";
@@ -375,7 +398,7 @@ function autosize() {
 async function submit(event) {
   if (event) event.preventDefault();
   const question = $("question").value.trim();
-  if (question.length < 3 || $("ask-button").disabled) return;
+  if (activeDataset === "upload" || question.length < 3 || $("ask-button").disabled) return;
   if (!auth.signedIn && !await offerAccess()) return;
   lastQuestion = question;
   lastDataset = activeDataset;
@@ -1001,6 +1024,7 @@ function addHistory(question, response, run) {
       list.append(el("li", {}, el("button", {
         type: "button",
         onClick: () => {
+          if (activeDataset === "upload") setDataset(item.run.dataset || "dispatch");
           showView("ask"); current = item.run; $("welcome").hidden = true; $("run").hidden = false;
           $("run-question").textContent = item.question; $("progress").hidden = true; $("error").hidden = true; renderRun(item.run);
         },
@@ -1012,9 +1036,11 @@ function addHistory(question, response, run) {
 /* ---------- wiring ---------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("dataset") === "upload") setDataset("upload");
   $("dataset-select").addEventListener("change", ({ target }) => {
     setDataset(target.value);
-    store("insightpilot-dataset", activeDataset);
+    if (activeDataset !== "upload") store("insightpilot-dataset", activeDataset);
   });
   $("prepare-report").addEventListener("click", prepareReport);
   const saved = recall("insightpilot-theme");
@@ -1040,9 +1066,8 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(checkHealth, HEALTH_MS);
   // Links such as /?q=Why+did+the+late-delivery+rate+rise+in+Q1+2018%3F&llm=0 ask a question on load, for demos.
   // /?id=r-... reopens a finished run, and &tab=trace or &evidence=<id> opens that view, for sharing results.
-  const params = new URLSearchParams(window.location.search);
   loadConfig().then(() => {
-    if (!auth.signedIn) return;
+    if (!auth.signedIn || activeDataset === "upload") return;
     if (params.get("llm") === "0") $("use-llm").checked = false;
     if (params.get("role") && auth.keys) setRole(params.get("role"));
     if (["approvals", "audit"].includes(params.get("view"))) showView(params.get("view"));
@@ -1054,6 +1079,7 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function openRun(requestId) {
+  if (activeDataset === "upload") setDataset("dispatch");
   showView("ask");
   startRunView("Loading the analysis…");
   poll(requestId);
@@ -1174,8 +1200,8 @@ function setRole(role) {
     accessButton.textContent = auth.visitor ? "Exit demo" : "Switch access";
   }
   const llm = $("use-llm");
-  llm.disabled = auth.visitor || !config.llm;
-  if (llm.disabled) llm.checked = false;
+  llm.disabled = activeDataset === "upload" || auth.visitor || !config.llm;
+  if (auth.visitor || !config.llm) llm.checked = false;
   setService("ok");
   for (const node of document.querySelectorAll(".segmented button")) node.setAttribute("aria-pressed", String(node.dataset.role === auth.role));
   if (current) renderActions(current.response);
@@ -1346,6 +1372,7 @@ function showView(name) {
   $("view-ask").hidden = name !== "ask";
   $("view-approvals").hidden = name !== "approvals";
   $("view-audit").hidden = name !== "audit";
+  syncAnalysisControls();
   if (name === "approvals") loadApprovals();
   if (name === "audit") loadAudit();
 }
@@ -1445,6 +1472,11 @@ document.addEventListener("DOMContentLoaded", () => {
       $("access-status").hidden = false;
     }
   });
-  for (const link of document.querySelectorAll(".nav-link")) link.addEventListener("click", () => showView(link.dataset.view));
+  for (const link of document.querySelectorAll(".nav-link")) {
+    link.addEventListener("click", async () => {
+      if (link.dataset.view !== "ask" && !auth.signedIn && !await offerAccess()) return;
+      showView(link.dataset.view);
+    });
+  }
   setInterval(refreshPendingCount, 15000);
 });

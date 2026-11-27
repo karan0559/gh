@@ -8,20 +8,28 @@ remains available. The `X-Request-ID` response header ties requests to JSON logs
 
 1. Add the `kaggle.json` Secret File in the service's Environment settings. Confirm the analyst and approver keys are
    configured, then use **Manual Deploy → Deploy latest commit**. [Render build secrets](https://render.com/docs/docker-secrets)
-2. Check that `GET /ready` returns 200 and `GET /v1/config` reports 2017-01-01 through 2018-08-31. A healthy
-   response alone can still come from the previous deployment.
+2. Check that `GET /ready` returns 200 and open `/scenario` to confirm that the Bengaluru investigation is live.
+   `/v1/config` lists the simulation's date range alongside the historical Olist range.
 3. Run `python -m eval.smoke --base <url>` with `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` configured. Add
    `--llm` to also exercise a live-model response. This test creates requests, approval records and a mock email.
 
 ## Send approved reports to a real inbox
 
-1. Create a Resend sending API key and choose a sender address that the account is permitted to use. Add
-   `RESEND_API_KEY`, `INSIGHTPILOT_MAIL_FROM` and `INSIGHTPILOT_MAIL_TO` to the service's environment. Use the
-   single destination you want to receive reports as `INSIGHTPILOT_MAIL_TO`.
-   Inbox delivery requires distinct private InsightPilot analyst and approver keys. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
-2. Enter the private analyst key and select **Prepare report**. Open the same private workspace with the
-   approver key, review the report and confirm the send.
-3. Look for **Accepted by email provider** on the approval and use its message reference to check delivery in Resend.
+1. Create a key with **Sending access** in [Resend API Keys](https://resend.com/api-keys). In the Render service,
+   open **Environment → Environment Variables** and add these three entries.
+
+   | Variable | First inbox test |
+   |---|---|
+   | `RESEND_API_KEY` | The sending key from Resend |
+   | `INSIGHTPILOT_MAIL_FROM` | `onboarding@resend.dev` |
+   | `INSIGHTPILOT_MAIL_TO` | The email address on the Resend account |
+
+   For a different recipient, use a sender on a domain verified in Resend. [Resend test sender rules](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)
+2. Apply all three entries together with **Save and deploy**. This applies the settings to the existing build.
+   [Render environment settings](https://render.com/docs/configure-environment-variables)
+3. Choose **Use a workspace key**, enter the existing analyst key, and check for **Inbox delivery** by the
+   **Prepare report** button. Prepare a report, switch to the private approver key, and confirm the destination.
+4. Look for **Accepted by email provider** on the approval and check for the message in the configured inbox.
    Provider acceptance precedes delivery to the recipient. The approval ID is sent as the idempotency key on retries.
    [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
 

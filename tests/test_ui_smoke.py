@@ -90,6 +90,8 @@ def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_
     response = page.goto(base_url + "/overview")
     assert response is not None and response.ok
     assert page.get_by_role("heading", name="Find where deliveries fell behind.").is_visible()
+    assert not page.get_by_role("heading", name="Choose how to run InsightPilot").count()
+    assert not page.locator('a[href="#access"]').count()
     assert page.locator(".browser-frame img").evaluate(
         "async image => { await image.decode(); return image.currentSrc.endsWith('-mobile.png'); }"
     )
@@ -162,6 +164,58 @@ def test_workspace_defaults_to_dispatch_and_can_prepare_a_report(page, base_url)
     page.wait_for_selector("#actions .approval[data-status=pending]")
     assert "[Dispatch simulation]" in page.locator("#actions").inner_text()
     assert axe_violations(page) == []
+
+
+@pytest.mark.parametrize("base_url", [False], indirect=True)
+def test_delivery_csv_runs_in_browser_without_sign_in(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    with page.expect_response("**/v1/config"):
+        page.goto(base_url + "/?dataset=upload")
+    assert page.get_by_label("Choose a dataset").input_value() == "upload"
+    file = page.get_by_label("Delivery CSV", exact=True)
+    file.wait_for()
+    assert not page.locator("dialog[open]").count()
+    assert not page.get_by_role("button", name="Prepare report").is_visible()
+
+    requests = []
+    page.on("request", lambda request: requests.append((request.method, request.url)))
+    csv = (
+        "\ufeffORDER_ID,promised_date,delivered_date,destination,note\r\n"
+        'A,2026-10-02,2026-10-02,"Pune, West","two\nlines"\r\n'
+        'B,2026-10-03,2026-10-04,"Delhi ""North""",late\r\n'
+        'C,2026-10-03,,"Delhi ""North""",undelivered\r\n'
+        'D,2026-10-04,2026-10-02,"Pune, West",early\r\n'
+    )
+    file.set_input_files({"name": "own-orders.csv", "mimeType": "text/csv", "buffer": csv.encode("utf-8")})
+    page.get_by_role("button", name="Analyze CSV").click()
+    page.locator("#upload-result").wait_for()
+    assert page.locator("#upload-metrics dd").all_text_contents() == ["4", "3", "1", "33.3%"]
+    assert page.get_by_role("rowheader", name='Delhi "North"').is_visible()
+    assert page.get_by_role("rowheader", name="Pune, West").is_visible()
+    assert "1 order has a blank delivery date" in page.locator("#upload-coverage").inner_text()
+    assert all(method == "GET" and "own-orders.csv" not in url for method, url in requests)
+    assert not page.context.cookies()
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    assert axe_violations(page) == []
+
+    page.get_by_role("button", name="Clear data").click()
+    assert not page.locator("#upload-result").is_visible()
+    header = "order_id,promised_date,delivered_date\n"
+    duplicate = header + "X,2026-10-01,\nX,2026-10-01,\n"
+    file.set_input_files({"name": "dupes.csv", "mimeType": "text/csv", "buffer": duplicate.encode("utf-8")})
+    page.get_by_role("button", name="Analyze CSV").click()
+    page.get_by_text("CSV record 3 repeats an order ID. Include one row per order.", exact=True).wait_for()
+    assert not page.locator("#upload-result").is_visible()
+
+    empty_delivery = header + "X,2026-10-01,\n"
+    file.set_input_files({"name": "pending.csv", "mimeType": "text/csv", "buffer": empty_delivery.encode("utf-8")})
+    page.get_by_role("button", name="Analyze CSV").click()
+    page.locator("#upload-result").wait_for()
+    assert page.locator("#upload-metrics dd").all_text_contents() == ["1", "0", "0", "—"]
+    assert not page.locator("#upload-breakdown").is_visible()
+    page.get_by_role("button", name="Use sample data").click()
+    page.get_by_text("40%", exact=True).wait_for()
+    assert page.locator("#upload-metrics dd").all_text_contents() == ["12", "10", "4", "40%"]
 
 
 @pytest.mark.parametrize("base_url", [False], indirect=True)

@@ -23,7 +23,7 @@
       <nav class="site-nav" aria-label="Primary">
         <a href="#product">Product</a>
         <a href="#workflow">Workflow</a>
-        <a href="#access">Access</a>
+        <a href="/?dataset=upload">Upload CSV</a>
         <a href="#faq">FAQ</a>
       </nav>
       <div class="header-actions">
@@ -35,7 +35,7 @@
         <nav aria-label="Primary">
           <a href="#product">Product</a>
           <a href="#workflow">Workflow</a>
-          <a href="#access">Access</a>
+          <a href="/?dataset=upload">Upload CSV</a>
           <a href="#faq">FAQ</a>
           <a href="https://github.com/karan0559/gh">GitHub</a>
           <a class="button button-primary" href="/">Open workspace</a>
@@ -192,36 +192,6 @@ GROUP BY customer_state</code></pre>
       </div>
     </section>
 
-    <section class="wrap section access" id="access" tabindex="-1" aria-labelledby="access-title">
-      <div class="section-heading center-heading">
-        <h2 id="access-title">Choose how to run InsightPilot</h2>
-        <p>Compare the ways to explore a demo or run the open-source project.</p>
-      </div>
-      <div class="plan-grid">
-        <article class="plan">
-          <div class="plan-title"><h3>Local workspace</h3></div>
-          <p class="price">$0 <span>for the software</span></p>
-          <p>Run the workflow on your own computer.</p>
-          <a class="button button-secondary" href="https://github.com/karan0559/gh#run-it">View local setup</a>
-          <ul><li>Open-source code</li><li>Olist data setup</li><li>Fixed plan without an LLM key</li></ul>
-        </article>
-        <article class="plan plan-recommended">
-          <div class="plan-title"><h3>Hosted demo</h3><span class="recommended">Recommended</span></div>
-          <p class="price">$0 <span>for demo access</span></p>
-          <p>Choose a role in your own demo workspace on the running app.</p>
-          <a class="button button-primary" href="https://insightpilot-wory.onrender.com/">Open hosted workspace</a>
-          <ul><li>Dispatch simulation and historical data</li><li>Analyst and approver roles</li><li>Private access with a workspace key</li></ul>
-        </article>
-        <article class="plan">
-          <div class="plan-title"><h3>Team deployment</h3></div>
-          <p class="price">Custom</p>
-          <p>Self-host on infrastructure you choose and fund.</p>
-          <a class="button button-secondary" href="https://github.com/karan0559/gh/blob/master/docs/RUNBOOK.md">View deployment guide</a>
-          <ul><li>Docker container</li><li>Role key configuration</li><li>Persistent volume configuration</li></ul>
-        </article>
-      </div>
-    </section>
-
     <section class="wrap section faq" id="faq" tabindex="-1" aria-labelledby="faq-title">
       <div class="section-heading">
         <h2 id="faq-title">Before you open the workspace</h2>
@@ -229,7 +199,7 @@ GROUP BY customer_state</code></pre>
       </div>
       <div class="faq-list">
         <details open><summary>How do I sign in?</summary><p>Choose Analyst or Approver to start a demo. Your browser remembers your choice for seven days. To reach the private workspace, choose <strong>Use a workspace key</strong> and enter the key your project owner gave you.</p></details>
-        <details><summary>Which dataset does InsightPilot use?</summary><p>The default workspace uses fictional Bengaluru dispatch orders from September and October 2026. Switch to historical Olist orders for an analysis of the real Brazilian marketplace dataset.</p></details>
+        <details><summary>Which dataset does InsightPilot use?</summary><p>The default workspace uses fictional Bengaluru dispatch orders from September and October 2026. Switch to historical Olist orders for real marketplace data, or analyze your own delivery CSV in your browser.</p></details>
         <details><summary>What does an evidence check verify?</summary><p>It checks numbers, dates, and citations against the tool results. You can open the evidence to assess the interpretation and the limits of the data.</p></details>
         <details><summary>Can I run it without an LLM key?</summary><p>Yes. The fixed plan uses the same governed tools. Leave the provider unconfigured locally, or switch off <strong>Use LLM</strong> in the workspace.</p></details>
         <details><summary>What happens after an approver confirms a report?</summary><p>InsightPilot checks the recipient policy and resumes the workflow. In the demo, it records the message in the outbox. A configured private workspace can deliver to its designated inbox.</p></details>
@@ -264,7 +234,7 @@ GROUP BY customer_state</code></pre>
         </nav>
         <nav aria-label="Project links">
           <h2>Project</h2>
-          <a href="#access">Access options</a><a href="https://github.com/karan0559/gh#run-it">Local setup</a><a href="https://github.com/karan0559/gh/blob/master/docs/RUNBOOK.md">Runbook</a>
+          <a href="/?dataset=upload">Analyze a CSV</a><a href="https://github.com/karan0559/gh#run-it">Local setup</a><a href="https://github.com/karan0559/gh/blob/master/docs/RUNBOOK.md">Runbook</a>
         </nav>
         <nav aria-label="Resource links">
           <h2>Resources</h2>
