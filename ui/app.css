@@ -288,10 +288,19 @@ tbody tr:last-child td { border-bottom: 0; }
 .upload-metrics dd { margin: 0; font-weight: 600; font-size: 1.45rem; font-variant-numeric: tabular-nums; }
 .upload-table th[scope="row"] { background: var(--surface); white-space: normal; overflow-wrap: anywhere; }
 #upload-breakdown { min-width: 0; }
+#import-workbench { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.import-form { margin-top: var(--s3); }
+.mapping-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+.mapping-grid select, #saved-dataset { width: 100%; min-width: 0; }
+#saved-dataset { flex: 1 1 220px; }
+#import-status:empty { display: none; }
+.grouped-row { grid-template-columns: minmax(72px, 1fr) minmax(44px, 3fr) auto; }
+.grouped-row > span:first-child { overflow-wrap: anywhere; }
 .layout[data-csv-view] .topbar :is(.segmented, .switch, .status-detail, #access-button) { display: none; }
 .layout[data-csv-view] .nav-section { display: none; }
 
 @media (max-width: 540px) {
+  .mapping-grid { grid-template-columns: minmax(0, 1fr); }
   .upload-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .upload-table th, .upload-table td { padding-inline: 6px; }
 }
@@ -443,3 +452,15 @@ dialog .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s2
   .dataset-name, .dataset-meta, .dataset-source { margin-top: var(--s2); }
 }
 @media (min-width: 721px) { .mobile-only { display: none; } }
+
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; }
+  .layout, .analysis-grid, .workbench { display: block; }
+  .topbar, .nav, .workspace-head, #dataset-panel, #ask-form, #welcome, #import-workbench,
+  .nav-section, .report-tools, #tabs, .actions, .decision, .run-head > .label { display: none !important; }
+  .ev-toggle { border: 0; color: inherit; }
+  .main { padding: 0; }
+  #run > *, .finding, .comparison { break-inside: avoid; }
+  body { background: white; }
+}

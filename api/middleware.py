@@ -6,7 +6,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Collection, MutableMapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, MutableMapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -99,24 +99,20 @@ class OriginGuardMiddleware:
 class BodyLimitMiddleware:
     """Refuses bodies over the limit, whether they declare a length or are sent in chunks."""
 
-    def __init__(self, app: App, max_bytes: int) -> None:
+    def __init__(self, app: App, max_bytes: int, path_limits: Mapping[str, int] | None = None) -> None:
         self.app = app
         self.max_bytes = max_bytes
-
-    @property
-    def detail(self) -> str:
-        return f"Request body is over the {self.max_bytes} byte limit."
-
-    def _declared_too_large(self, scope: Scope) -> bool:
-        declared = _header(scope, b"content-length")
-        return declared is not None and declared.isdigit() and int(declared) > self.max_bytes
+        self.path_limits = dict(path_limits or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        if self._declared_too_large(scope):
-            await _send_json(send, 413, self.detail)
+        limit = self.path_limits.get(scope["path"], self.max_bytes)
+        detail = f"Request body is over the {limit} byte limit."
+        declared = _header(scope, b"content-length")
+        if declared is not None and declared.isdigit() and int(declared) > limit:
+            await _send_json(send, 413, detail)
             return
         seen = 0
         response_started = False
@@ -126,8 +122,8 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
-                if seen > self.max_bytes:
-                    raise HTTPException(413, self.detail)  # FastAPI re-raises this type while reading a body
+                if seen > limit:
+                    raise HTTPException(413, detail)
             return message
 
         async def tracked_send(message: Message) -> None:
@@ -140,4 +136,4 @@ class BodyLimitMiddleware:
         except HTTPException as error:
             if error.status_code != 413 or response_started:
                 raise
-            await _send_json(send, 413, self.detail)
+            await _send_json(send, 413, detail)

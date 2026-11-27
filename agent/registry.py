@@ -139,8 +139,8 @@ REGISTRY: dict[str, ToolSpec] = {
 }
 
 
-def tool_catalogue() -> str:
-    return "\n".join(f"- {spec.signature}" for spec in REGISTRY.values())
+def tool_catalogue(allowed: frozenset[str] | None = None) -> str:
+    return "\n".join(f"- {spec.signature}" for name, spec in REGISTRY.items() if allowed is None or name in allowed)
 
 
 def schema_hint(db_path: str | Path) -> str:

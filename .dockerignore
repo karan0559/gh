@@ -28,8 +28,9 @@ deploy/
 .coverage
 *.log
 scripts/
-# ...except what the build stage needs to fetch and load the dataset.
+# Keep the data build and local monitoring entry points.
 !scripts/__init__.py
+!scripts/check_monitor.py
 !scripts/load_real_data.py
 !scripts/derive_real_data.py
 !scripts/fetch_olist.py

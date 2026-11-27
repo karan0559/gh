@@ -1,0 +1,227 @@
+"""Real import and graph behavior with artificial delivery records and a scripted model."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from agent.graph import AgentDeps, run_question
+from agent.llm import LLMReply
+from api.app import DEMO_KEYS, Settings, create_app
+from data.imports import ImportInput, inspect_import, materialize
+
+EXAMPLE = Path("ui/import-example.csv").read_text(encoding="utf-8")
+ANALYST = {"X-API-Key": DEMO_KEYS["analyst"]}
+APPROVER = {"X-API-Key": DEMO_KEYS["approver"]}
+OCTOBER = {"start": "2026-10-01", "end": "2026-10-31"}
+
+
+def wait_for(client: TestClient, request_id: str, headers: dict[str, str] = ANALYST) -> dict:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        job = client.get(f"/v1/requests/{request_id}", headers=headers)
+        job.raise_for_status()
+        if job.json()["status"] != "running":
+            return job.json()
+        time.sleep(0.05)
+    raise AssertionError("The imported analysis did not complete.")
+
+
+def settings_for(tmp_path, olist_db_path) -> Settings:
+    return Settings(
+        db_path=olist_db_path,
+        app_db=tmp_path / "imports.db",
+        checkpoint_db=tmp_path / "flow.db",
+        keys=DEMO_KEYS,
+        demo_keys=True,
+        public_url="http://testserver",
+    )
+
+
+def test_import_detects_headers_and_requires_an_explicit_date_order_for_ambiguity():
+    source = "Shipment,Delivery Due,Actual Delivery Date,Region\nR-55,10/09/2026,11/09/2026,North\n"
+    body = ImportInput(csv_text=source, mapping={"order_id": "Shipment"})
+    rejected, _ = inspect_import(body)
+    assert rejected.invalid_rows == 1 and "date order" in rejected.issues[0]
+    preview, rows = inspect_import(body.model_copy(update={"date_order": "day_first"}))
+    assert not preview.issues and preview.profile and preview.profile.late == 1
+    assert preview.mapping["destination"] == "Region"
+    assert rows[0].promised.isoformat() == "2026-09-10"
+    assert "R-55" not in preview.model_dump_json()
+
+
+def test_import_reports_duplicates_and_incomplete_rows():
+    source = (
+        "Tracking Number,Delivery Due,Actual Delivery Date,Region\n"
+        "ID-01,2026-09-10,2026-09-12,North\n"
+        "ID-01,2026-09-10,2026-09-12,North\n"
+        "ID-02,2026-09-12,\n"
+        "ID-03,2026-09-12,,South\n"
+    )
+    preview, rows = inspect_import(ImportInput(csv_text=source))
+    assert preview.invalid_rows == 2 and preview.duplicate_orders == 1
+    assert any("different number of columns" in issue for issue in preview.issues)
+    assert preview.profile and preview.profile.delivered == 1 and rows[-1].delivered is None
+
+
+def test_imported_investigation_follow_up_approval_and_recovery(tmp_path, olist_db_path):
+    settings = settings_for(tmp_path, olist_db_path)
+    app = create_app(settings, load_env=False)
+    client = TestClient(app)
+    saved = client.post("/v1/datasets", headers=ANALYST, json={"csv_text": EXAMPLE, "name": "Warehouse export"})
+    assert saved.status_code == 201
+    dataset = saved.json()["dataset_id"]
+    guest = TestClient(app)
+    assert guest.post("/v1/demo/session", json={"role": "analyst"}).status_code == 200
+    assert guest.get("/v1/datasets").json() == []
+    assert guest.delete(f"/v1/datasets/{dataset}").status_code == 404
+    base = {"dataset": "uploaded", "dataset_id": dataset, "use_llm": False}
+    assert guest.post("/v1/requests", json={**base, "question": "Show my late rate."}).status_code == 404
+
+    def ask(question: str, **extra):
+        response = client.post("/v1/requests", headers=ANALYST, json={**base, "question": question, **extra})
+        assert response.status_code == 202, response.text
+        return wait_for(client, response.json()["request_id"])
+
+    investigated = ask("Why did shipment performance decline last month?")
+    answer = investigated["result"]["response"]
+    assert answer["status"] == "answered" and not answer["needs_human_review"]
+    assert "25.00%" in answer["summary"] and "75.00%" in answer["summary"]
+    assert {
+        call["args"]["dimension"]
+        for call in investigated["result"]["tool_calls"]
+        if call["tool"] == "explain_rate_change"
+    } == {"destination", "category"}
+    assert answer["recommendations"] and all(item["evidence"] for item in answer["recommendations"])
+    linked = ask("And by category?", follow_up_to=investigated["request_id"])
+    assert linked["result"]["response"]["status"] == "answered"
+    assert "Oct 2026" in linked["result"]["response"]["summary"]
+    limited = ask("What was average review score in October?")
+    assert limited["result"]["response"]["status"] == "not_supported"
+    job = ask("Email the October late-delivery report to ops@marketplace.example.")
+    assert job["status"] == "awaiting_approval"
+    assert client.delete(f"/v1/datasets/{dataset}", headers=ANALYST).status_code == 409
+    approval_id = job["result"]["response"]["actions"][0]["approval_id"]
+    assert client.get("/v1/outbox", headers=APPROVER).json() == []
+
+    # Persist the decision without running its worker to reproduce a stop between commit and resumption.
+    app.state.store.decide(approval_id, "approve", "approver", resume_detail={"reason": "Restart test"})
+    resumed_app = create_app(settings, load_env=False)
+    resumed_app.state.http_client_factory = lambda: TestClient(resumed_app)
+    with TestClient(resumed_app) as resumed:
+        done = wait_for(resumed, job["request_id"])
+        assert done["result"]["response"]["actions"][0]["status"] == "sent"
+        assert len(resumed.get("/v1/outbox", headers=APPROVER).json()) == 1
+        assert resumed.get("/v1/datasets", headers=ANALYST).json()[0]["dataset_id"] == dataset
+        assert resumed.delete(f"/v1/datasets/{dataset}", headers=ANALYST).status_code == 204
+        assert resumed.get("/v1/datasets", headers=ANALYST).json() == []
+        assert resumed.get(f"/v1/requests/{job['request_id']}", headers=ANALYST).status_code == 200
+
+
+class CorrectingProvider:
+    name = "scripted-import"
+
+    def model_for(self, tier: str) -> str:
+        return f"scripted-{tier}"
+
+    def complete(self, messages, tier, max_tokens) -> LLMReply:
+        system, question = (part["content"] for part in messages)
+        if "Imported groupings" in system:
+            value = {"intent": "kpi_lookup", "confidence": 0.9, "metric": "late_delivery_rate"}
+        elif "Draft" in system or "Assumptions to state" in question:
+            tool = re.search(r"compute_metric#[0-9a-f]{8}", question)
+            assert tool
+            summary = "The October 2026 late-delivery rate was 75%."
+            value = {"summary": summary, "findings": [{"claim": summary, "evidence": [tool[0]]}]}
+        elif "Reflect:" in question and "compute_metric#" in question:
+            value = {"done": True}
+        else:
+            metric = "late_delivery_rate" if "Reflect:" in question else "gmv"
+            value = {"steps": [{"tool": "compute_metric", "args": {"metric": metric, "period": OCTOBER}}]}
+        return LLMReply(
+            text=json.dumps(value),
+            provider=self.name,
+            model=self.model_for(tier),
+            prompt_tokens=20,
+            completion_tokens=10,
+        )
+
+
+def test_model_can_replan_after_a_denied_tool_step(tmp_path):
+    preview, rows = inspect_import(ImportInput(csv_text=EXAMPLE))
+    assert preview.profile
+    database = tmp_path / "facts.db"
+    materialize(database, json.dumps([row.model_dump(mode="json") for row in rows]))
+    record = run_question(
+        "How reliably did shipments meet their commitments in October 2026?",
+        AgentDeps(
+            database,
+            provider=CorrectingProvider(),
+            data_window=preview.profile.window,
+            import_profile=preview.profile,
+        ),
+        "r-import-model",
+    )
+    assert record.response.mode == "llm" and record.response.usage.llm_calls >= 4
+    assert record.response.status == "answered" and not record.response.needs_human_review
+    assert any(call.error_code == "import_capability" for call in record.tool_calls)
+    assert any(call.tool == "compute_metric" and call.ok for call in record.tool_calls)
+
+
+def test_concurrent_approval_records_only_one_decision(tmp_path, olist_db_path):
+    app = create_app(settings_for(tmp_path, olist_db_path), load_env=False)
+    app.state.http_client_factory = lambda: TestClient(app)
+    client = TestClient(app)
+    accepted = client.post(
+        "/v1/requests",
+        headers=ANALYST,
+        json={
+            "question": "Email the Q1 2018 late-delivery report to ops@marketplace.example.",
+            "use_llm": False,
+        },
+    )
+    job = wait_for(client, accepted.json()["request_id"])
+    approval = job["result"]["response"]["actions"][0]["approval_id"]
+
+    def approve(_: int) -> int:
+        return client.post(f"/v1/approvals/{approval}", headers=APPROVER, json={"action": "approve"}).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(approve, range(2))) == [200, 409]
+    assert wait_for(client, job["request_id"])["status"] == "done"
+    assert len(client.get("/v1/outbox", headers=ANALYST).json()) == 1
+
+
+def test_monitor_queues_one_investigation_for_approval(tmp_path, olist_db_path):
+    app = create_app(settings_for(tmp_path, olist_db_path), load_env=False)
+    client = TestClient(app)
+    saved = client.post("/v1/datasets", headers=ANALYST, json={"csv_text": EXAMPLE}).json()
+    body = {
+        "dataset": "uploaded",
+        "dataset_id": saved["dataset_id"],
+        "earlier": {"start": "2026-09-01", "end": "2026-09-30"},
+        "later": OCTOBER,
+        "threshold_pp": 6,
+        "recipient": "ops@marketplace.example",
+    }
+    guest = TestClient(app)
+    assert guest.post("/v1/demo/session", json={"role": "analyst"}).status_code == 200
+    assert guest.post("/v1/monitor/check", json=body).status_code in {401, 403}
+    assert client.post("/v1/monitor/check", headers=APPROVER, json=body).status_code == 403
+    below = client.post("/v1/monitor/check", headers=ANALYST, json={**body, "threshold_pp": 55})
+    assert below.status_code == 200 and below.json()["status"] == "within_threshold"
+    first = client.post("/v1/monitor/check", headers=ANALYST, json=body)
+    assert first.status_code == 200, first.text
+    result = first.json()
+    assert result["status"] == "investigation_queued" and result["comparison"]["total"]["change"] == 50
+    job = wait_for(client, result["request_id"])
+    assert job["status"] == "awaiting_approval"
+    assert any(call["tool"] == "explain_rate_change" for call in job["result"]["tool_calls"])
+    repeated = client.post("/v1/monitor/check", headers=ANALYST, json=body).json()
+    assert repeated["status"] == "already_queued" and repeated["request_id"] == result["request_id"]
+    assert client.get("/v1/outbox", headers=ANALYST).json() == []

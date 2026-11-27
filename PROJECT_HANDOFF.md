@@ -1,6 +1,6 @@
 # InsightPilot project handoff
 
-InsightPilot is a delivery-operations assistant built for the agentic AI workflow assignment. It interprets a business question, retrieves delivery guidance, runs governed data tools, and returns a structured answer with evidence. Sharing a report requires a human decision.
+InsightPilot is the delivery intelligence and exception-management application built for the Incedo agentic AI assignment. It turns a business question into a bounded investigation, checks its answer against tool evidence, and requires a human decision before releasing a report.
 
 ## Try the project
 
@@ -10,41 +10,42 @@ InsightPilot is a delivery-operations assistant built for the agentic AI workflo
 - [Historical Olist comparison](https://insightpilot-wory.onrender.com/try)
 - [Source repository](https://github.com/karan0559/gh)
 
-The hosted project includes the Bengaluru simulation, historical analysis, and approval workflow. The revised overview and delivery CSV analysis become available at the public URL when the release that contains them is deployed on Render.
+The CSV-to-agent, export, and monitoring features were validated locally. After deploying this revision to the existing Render service, open `/?dataset=uploaded` to verify the release. [Render verification](docs/RUNBOOK.md#verify-a-render-deployment)
 
-## What we built
+## What works
 
-| Area | What works |
+| Capability | Implementation and verification |
 | --- | --- |
-| Guided investigation | The Bengaluru simulation contains 1,749 fictional dispatch orders for Pune, Delhi, and Hyderabad. Visitors can compare September and October 2026 and inspect the steps and source queries. |
-| Historical comparison | The Olist dataset contains 99,441 anonymized marketplace orders. Visitors can compare historical periods and regions, then take the comparison into the workspace. |
-| Workspace | The analyst can ask questions and inspect findings, workflow steps, and queries. Guest roles are scoped to the browser session. Private roles use workspace keys. |
-| Orchestration | LangGraph coordinates interpretation, knowledge retrieval, a tool plan, tool execution, answer drafting, evidence checks, and any approval pause. The public demo uses a fixed playbook. The configured private workspace can also use a language model. |
-| Knowledge and evidence | The workflow retrieves definitions, the analysis playbook, and sharing guidance. Read-only SQL tools compute the figures. Verification checks numbers, dates, and citations against tool results. |
-| Approval and delivery | An analyst proposes a report. An approver can review, approve, edit recipients, or reject it. The audit log records the decision. Demo messages appear in the outbox. A configured private deployment can send to one approved real inbox via Resend. |
-| Failure handling | Tools retry eligible failures. Mail sends use an approval ID as an idempotency key. The workflow can fall back to its fixed playbook or return no data when evidence is unavailable. |
-| Deployment | FastAPI serves the app and readiness checks. Docker packages the service. GitHub CI runs tests, linting, type checks, and container checks. Render hosts the public demo. |
+| First visit | The guided scenario uses 1,749 fictional Bengaluru dispatch orders. Guests can switch roles within their own browser workspace. Historical analysis uses 99,441 anonymized Olist orders. |
+| CSV ingestion | UTF-8 files with unfamiliar headers can be previewed and mapped. Validation reports missing fields, date ambiguity, duplicate IDs and malformed rows. Choose **Import CSV for agent analysis** to use the workspace workflow. The **Upload a delivery CSV** source keeps quick analyses on the device. |
+| Agent workflow | LangGraph retrieves guidance, plans and executes governed tools, reflects, drafts, and verifies claims against evidence. A configured private model can replan within limits. Guests use the fixed playbook. The scripted-provider test exercised replanning after a denied tool step. |
+| Investigations | Imported data supports KPI questions, period and segment comparisons, grouped trends, and lateness-change contributions when the relevant fields exist. Evidence links explain where the change occurred. Recommendations suggest what an operator should verify next. |
+| Reports | Verified runs offer charts, downloadable CSV, browser print or save to PDF, and follow-up questions. Reports submitted for delivery include the evidence references and enter the approval queue. |
+| Approval | The approver can approve, reject, or edit recipients without altering the verified text. The decision and job state commit together. Saved decisions recover after restart on durable storage, and a concurrent-decision test produced one outbox message. |
+| Storage | The workspace database holds normalized data, requests, reports, decisions, audit rows, and email status. The LangGraph checkpoint database holds workflow state. A named local Compose volume retains both across restarts. |
+| Monitoring | A private analyst can check two date ranges against a percentage-point threshold. A breach can create one investigation and approval per dataset, date pair, and recipient. The one-shot command supports a manual demo or an operating-system scheduler. |
+| Delivery | Public visitors use the demo outbox. Private workspaces support one approved real inbox via Resend. The integration has simulated-provider coverage. Live receipt still requires an inbox test. |
 
-## Analyze a delivery CSV
+## Run the evaluator walkthrough
 
-Choose **Data source → Upload a delivery CSV** in the workspace. You can use the sample immediately, download the template, or select your own file.
+Start locally from a real Olist database or the fixture Docker build. Open `/?dataset=uploaded`, download the sample,
+preview its mapping, and save it. Run “Why did shipment performance decline last month?” September was **25%** late
+and October was **75%** late. Open the source query, follow up by category, export the report, and use **Prepare report**
+to demonstrate the analyst, approver and outbox flow. [Setup](README.md#run-it) · [Incedo demo script](docs/DEMO.md)
 
-- Required columns are `order_id`, `promised_date`, and `delivered_date`. Add `destination` to compare locations.
-- The file must be UTF-8 CSV with one row per order, up to 5 MB and 10,000 orders. Dates use `YYYY-MM-DD`. A blank delivery date means the delivery outcome is unknown.
-- The view calculates the number of orders, delivered orders, late deliveries, late rate, and an optional destination breakdown. Delivery on the promised date counts as on time. The late-rate denominator includes delivered orders only.
-- The file and results stay in the browser tab. This mode produces a statistical summary. The agent's natural-language questions, approval workflow, and email are available for the built-in datasets.
+## Where to look
 
-## What remains
+- [Audit, priorities and validation](docs/ENHANCEMENT_AUDIT.md)
+- [Architecture and workflow diagrams](README.md#how-it-works)
+- [Deployment, storage, monitoring and Resend](docs/RUNBOOK.md)
+- [Security controls and residual risks](docs/THREAT_MODEL.md)
+- [Historical evaluation artifacts](eval/results/summary.md) and [import evaluation](eval/imports.py)
 
-The current working copy passed all 792 automated tests. Browser checks covered CSV calculations, validation,
-keyboard-accessible controls, and the results layout at desktop and phone widths.
+## Remaining work
 
-- **Live inbox verification.** The approval and retry behavior was tested with a simulated provider. Real delivery requires a Resend sending key, sender, and recipient in Render, followed by a private approval and a check of the destination inbox. [Inbox setup](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
-- **Durable hosted history.** The current Render service can lose reports, approvals, and audit entries on a restart. A persistent volume or durable database is needed for operational use. [Operations runbook](docs/RUNBOOK.md)
-- **Evaluation.** The latest historical evaluation passed 30 of 30 fixed-plan cases and 29 of 30 with injected failures. One case returned no data after exhausting its retries. Three qualitative findings still need manual review. [Evaluation report](eval/results/summary.md)
+- **Render durability.** The present free instance can discard both SQLite databases when it sleeps or restarts. Use the local Compose volume to demonstrate restart recovery. No paid service was provisioned.
+- **Live validation.** Run the opt-in evaluation with an authorized no-cost provider allowance and verify one approved report in a Resend test inbox before claiming external delivery. Historical evaluations predate this change.
+- **Operational scope.** Private roles use shared keys. Imported files are static snapshots. Operators configure a manual or operating-system schedule and supply new data. There is no native Excel import or workbook export, live delivery feed, forecasting, or dataset version history.
+- **Recovery scope.** A saved decision that has yet to start resumes on startup if the database remains. An interrupted in-flight send requires checking the outbox or provider before creating another report.
 
-## What should we build next?
-
-I would start with **column mapping**, so visitors can choose which columns in an existing export hold the order ID, promised date, delivered date, and destination. That removes the need to rename headers. Then we can test the import against a few representative exports.
-
-Would it be more valuable to build flexible imports, let private users ask the agent questions about uploaded data, or schedule a delivery-exception report that waits for human approval?
+Which should the next iteration prioritize: individual workspace accounts, a live delivery feed, or a larger model evaluation with unfamiliar exports?

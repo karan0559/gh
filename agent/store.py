@@ -28,18 +28,26 @@ CREATE TABLE IF NOT EXISTS requests (
     request_id TEXT PRIMARY KEY, question TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, elapsed_seconds REAL,
     trace_json TEXT NOT NULL DEFAULT '[]', result_json TEXT, error TEXT, requested_by TEXT NOT NULL,
-    demo_id TEXT, dataset TEXT NOT NULL DEFAULT 'historical'
+    demo_id TEXT, dataset TEXT NOT NULL DEFAULT 'historical', dataset_id TEXT, follow_up_to TEXT
+);
+CREATE TABLE IF NOT EXISTS imported_datasets (
+    dataset_id TEXT PRIMARY KEY, demo_id TEXT, name TEXT NOT NULL, created_at TEXT NOT NULL,
+    profile_json TEXT NOT NULL, rows_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS imports_workspace ON imported_datasets(demo_id, created_at);
+CREATE TABLE IF NOT EXISTS monitor_alerts (
+    check_key TEXT PRIMARY KEY, request_id TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, tool TEXT NOT NULL,
     proposed_args_json TEXT NOT NULL, final_args_json TEXT, args_hash TEXT NOT NULL, policy_json TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')), edited INTEGER NOT NULL DEFAULT 0,
     requested_by TEXT NOT NULL, decided_by TEXT, reason TEXT, created_at TEXT NOT NULL, decided_at TEXT,
-    executed_at TEXT, execution_json TEXT
+    executed_at TEXT, execution_json TEXT, approved_args_hash TEXT
 );
 CREATE TABLE IF NOT EXISTS audit (
     audit_id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL,
-    request_id TEXT, approval_id TEXT, detail_json TEXT NOT NULL
+    request_id TEXT, approval_id TEXT, detail_json TEXT NOT NULL, demo_id TEXT
 );
 CREATE TABLE IF NOT EXISTS request_metrics (
     request_id TEXT PRIMARY KEY, at TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
@@ -78,10 +86,21 @@ class Approval(BaseModel):
     decided_at: str | None
     executed_at: str | None
     execution: dict[str, Any] | None
+    approved_args_hash: str | None = None
 
 
 class DecisionError(Exception):
     """The approval does not exist, or was already decided."""
+
+
+class DatasetError(Exception):
+    """An import is unavailable, in use, or over its workspace quota."""
+
+
+class MonitorAlertExists(Exception):
+    def __init__(self, request_id: str) -> None:
+        super().__init__(request_id)
+        self.request_id = request_id
 
 
 class AppStore:
@@ -96,13 +115,25 @@ class AppStore:
                 connection.execute("ALTER TABLE requests ADD COLUMN demo_id TEXT")
             if "dataset" not in columns:
                 connection.execute("ALTER TABLE requests ADD COLUMN dataset TEXT NOT NULL DEFAULT 'historical'")
+            if "dataset_id" not in columns:
+                connection.execute("ALTER TABLE requests ADD COLUMN dataset_id TEXT")
+            if "follow_up_to" not in columns:
+                connection.execute("ALTER TABLE requests ADD COLUMN follow_up_to TEXT")
+            approval_columns = {row["name"] for row in connection.execute("PRAGMA table_info(approvals)")}
+            if "approved_args_hash" not in approval_columns:
+                connection.execute("ALTER TABLE approvals ADD COLUMN approved_args_hash TEXT")
+            audit_columns = {row["name"] for row in connection.execute("PRAGMA table_info(audit)")}
+            if "demo_id" not in audit_columns:
+                connection.execute("ALTER TABLE audit ADD COLUMN demo_id TEXT")
             connection.execute("CREATE INDEX IF NOT EXISTS requests_demo_id ON requests (demo_id)")
+            connection.execute("CREATE INDEX IF NOT EXISTS request_dataset_status ON requests (dataset_id, status)")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         try:
+            connection.execute("PRAGMA secure_delete = ON")
             with connection:
                 yield connection
         finally:
@@ -118,14 +149,31 @@ class AppStore:
         requested_by: str,
         demo_id: str | None = None,
         dataset: str = "historical",
+        dataset_id: str | None = None,
+        follow_up_to: str | None = None,
+        monitor_key: str | None = None,
     ) -> None:
         stamp = now()
         with self._connect() as connection:
+            if dataset_id or monitor_key:
+                connection.execute("BEGIN IMMEDIATE")
+            if dataset_id:
+                if not connection.execute(
+                    "SELECT 1 FROM imported_datasets WHERE dataset_id = ? AND demo_id IS ?", (dataset_id, demo_id)
+                ).fetchone():
+                    raise DatasetError("Dataset not found.")
+            if monitor_key:
+                alert = connection.execute(
+                    "SELECT request_id FROM monitor_alerts WHERE check_key = ?", (monitor_key,)
+                ).fetchone()
+                if alert:
+                    raise MonitorAlertExists(alert["request_id"])
+                connection.execute("INSERT INTO monitor_alerts VALUES (?, ?)", (monitor_key, request_id))
             connection.execute(
                 "INSERT INTO requests (request_id, question, mode, status, created_at, updated_at, "
-                "requested_by, demo_id, dataset) "
-                "VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)",
-                (request_id, question, mode, stamp, stamp, requested_by, demo_id, dataset),
+                "requested_by, demo_id, dataset, dataset_id, follow_up_to) "
+                "VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)",
+                (request_id, question, mode, stamp, stamp, requested_by, demo_id, dataset, dataset_id, follow_up_to),
             )
 
     def update_request(self, request_id: str, **fields: Any) -> None:
@@ -153,6 +201,8 @@ class AppStore:
             "question": row["question"],
             "mode": row["mode"],
             "dataset": row["dataset"],
+            "dataset_id": row["dataset_id"],
+            "follow_up_to": row["follow_up_to"],
             "status": row["status"],
             "elapsed_seconds": row["elapsed_seconds"],
             "trace": json.loads(row["trace_json"]),
@@ -162,6 +212,56 @@ class AppStore:
             "created_at": row["created_at"],
             "demo_id": row["demo_id"],
         }
+
+    def save_dataset(self, demo_id: str | None, name: str, profile_json: str, rows_json: str) -> str:
+        dataset_id = f"ds-{uuid.uuid4().hex}"
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            owned = connection.execute(
+                "SELECT count(*) FROM imported_datasets WHERE demo_id IS ?", (demo_id,)
+            ).fetchone()[0]
+            total = connection.execute("SELECT count(*) FROM imported_datasets").fetchone()[0]
+            if owned >= (2 if demo_id else 20) or (demo_id and total >= 100):
+                raise DatasetError("An import limit was reached. Delete an unused dataset first.")
+            connection.execute(
+                "INSERT INTO imported_datasets VALUES (?, ?, ?, ?, ?, ?)",
+                (dataset_id, demo_id, name, now(), profile_json, rows_json),
+            )
+        return dataset_id
+
+    def get_dataset(self, dataset_id: str, demo_id: str | None) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM imported_datasets WHERE dataset_id = ? AND demo_id IS ?", (dataset_id, demo_id)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_datasets(self, demo_id: str | None) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT dataset_id, name, created_at, profile_json FROM imported_datasets WHERE demo_id IS ? "
+                    "ORDER BY created_at DESC, dataset_id",
+                    (demo_id,),
+                )
+            ]
+
+    def delete_dataset(self, dataset_id: str, demo_id: str | None) -> bool:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not connection.execute(
+                "SELECT 1 FROM imported_datasets WHERE dataset_id = ? AND demo_id IS ?", (dataset_id, demo_id)
+            ).fetchone():
+                return False
+            if connection.execute(
+                "SELECT 1 FROM requests WHERE dataset_id = ? AND status IN "
+                "('running', 'awaiting_approval', 'queued_resume') LIMIT 1",
+                (dataset_id,),
+            ).fetchone():
+                raise DatasetError("Finish the running analysis or pending approval before deleting this dataset.")
+            connection.execute("DELETE FROM imported_datasets WHERE dataset_id = ?", (dataset_id,))
+        return True
 
     def mark_unfinished_as_interrupted(self) -> int:
         """After a restart, runs that were mid-flight cannot continue. Paused approvals can, so they are kept."""
@@ -219,6 +319,8 @@ class AppStore:
         decided_by: str,
         edited_args: dict[str, Any] | None = None,
         reason: str | None = None,
+        *,
+        resume_detail: dict[str, Any] | None = None,
     ) -> Approval:
         """Record a decision once. A second decision on the same approval raises DecisionError."""
         approval = self.get_approval(approval_id)
@@ -229,7 +331,7 @@ class AppStore:
         with self._connect() as connection:
             cursor = connection.execute(
                 "UPDATE approvals SET status = ?, final_args_json = ?, edited = ?, decided_by = ?, reason = ?, "
-                "decided_at = ? WHERE approval_id = ? AND status = 'pending'",
+                "decided_at = ?, approved_args_hash = ? WHERE approval_id = ? AND status = 'pending'",
                 (
                     status,
                     json.dumps(final) if final is not None else None,
@@ -237,14 +339,54 @@ class AppStore:
                     decided_by,
                     reason,
                     now(),
+                    args_hash(final) if final is not None else None,
                     approval_id,
                 ),
             )
-        if cursor.rowcount != 1:
-            raise DecisionError(f"Already {approval.status}.")
+            if cursor.rowcount != 1:
+                raise DecisionError("This approval was already decided.")
+            if resume_detail is not None:
+                connection.execute(
+                    "UPDATE requests SET status = 'queued_resume', updated_at = ? WHERE request_id = ?",
+                    (now(), approval.request_id),
+                )
+                connection.execute(
+                    "INSERT INTO audit (at, actor, event, request_id, approval_id, detail_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        now(),
+                        decided_by,
+                        f"approval_{status}",
+                        approval.request_id,
+                        approval_id,
+                        json.dumps(resume_detail, ensure_ascii=False),
+                    ),
+                )
         decided = self.get_approval(approval_id)
         assert decided is not None
         return decided
+
+    def queued_resumes(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT r.request_id, r.dataset, r.demo_id, a.decided_by, a.edited, a.status AS decision_status "
+                    "FROM requests r JOIN approvals a ON a.request_id = r.request_id "
+                    "WHERE r.status = 'queued_resume' AND a.status <> 'pending' ORDER BY r.updated_at"
+                )
+            ]
+
+    def claim_resume(self, request_id: str) -> bool:
+        with self._connect() as connection:
+            return (
+                connection.execute(
+                    "UPDATE requests SET status = 'running', updated_at = ? "
+                    "WHERE request_id = ? AND status = 'queued_resume'",
+                    (now(), request_id),
+                ).rowcount
+                == 1
+            )
 
     def mark_executed(self, approval_id: str, execution: dict[str, Any]) -> bool:
         """Record the result of running an approved action. Returns False if it had already been recorded."""
@@ -265,24 +407,33 @@ class AppStore:
         request_id: str | None = None,
         approval_id: str | None = None,
         detail: dict[str, Any] | None = None,
+        *,
+        demo_id: str | None = None,
     ) -> None:
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO audit (at, actor, event, request_id, approval_id, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
-                (now(), actor, event, request_id, approval_id, json.dumps(detail or {}, ensure_ascii=False)),
+                "INSERT INTO audit (at, actor, event, request_id, approval_id, detail_json, demo_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now(), actor, event, request_id, approval_id, json.dumps(detail or {}, ensure_ascii=False), demo_id),
             )
 
     def list_audit(
         self, limit: int = 200, request_id: str | None = None, *, demo_id: str | None = None
     ) -> list[dict[str, Any]]:
-        query = "SELECT a.* FROM audit a LEFT JOIN requests r ON r.request_id = a.request_id WHERE r.demo_id IS ?"
+        query = (
+            "SELECT a.* FROM audit a LEFT JOIN requests r ON r.request_id = a.request_id "
+            "WHERE coalesce(r.demo_id, a.demo_id) IS ?"
+        )
         params = [demo_id]
         if request_id:
             query += " AND a.request_id = ?"
             params.append(request_id)
         with self._connect() as connection:
             rows = connection.execute(f"{query} ORDER BY audit_id DESC LIMIT ?", (*params, limit)).fetchall()
-        return [{**dict(row), "detail": json.loads(row["detail_json"])} for row in rows]
+        return [
+            {**{key: row[key] for key in row.keys() if key != "demo_id"}, "detail": json.loads(row["detail_json"])}
+            for row in rows
+        ]
 
     # Metrics
 
@@ -364,4 +515,5 @@ def _approval(row: sqlite3.Row) -> Approval:
         decided_at=row["decided_at"],
         executed_at=row["executed_at"],
         execution=json.loads(row["execution_json"]) if row["execution_json"] else None,
+        approved_args_hash=row["approved_args_hash"],
     )

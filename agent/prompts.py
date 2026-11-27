@@ -31,8 +31,8 @@ DRAFT_SYSTEM = _load("draft.txt")
 PROMPT_VERSION = hashlib.sha256("\0".join(_load(name) for name in PROMPT_FILES).encode("utf-8")).hexdigest()[:12]
 
 
-def planning_system(schema: str) -> str:
-    return _PLANNING_RULES.format(catalogue=tool_catalogue(), schema=schema)
+def planning_system(schema: str, allowed: frozenset[str] | None = None) -> str:
+    return _PLANNING_RULES.format(catalogue=tool_catalogue(allowed), schema=schema)
 
 
 def _period_fact(period: NamedPeriod | None) -> dict[str, str] | None:
