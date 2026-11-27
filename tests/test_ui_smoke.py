@@ -85,6 +85,39 @@ def axe_violations(page) -> list[str]:
     return [f"{item['id']} ({len(item['nodes'])})" for item in result.response["violations"]]
 
 
+def test_workspace_csv_import_follow_up_chart_and_export(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/?dataset=uploaded")
+    page.wait_for_function("document.getElementById('new-import').open")
+    page.locator("#agent-csv").set_input_files(Path("ui/import-example.csv").resolve())
+    page.get_by_role("button", name="Preview mapping").click()
+    page.locator("#import-preview").wait_for()
+    assert page.get_by_label("Order ID", exact=False).input_value() == "Tracking Number"
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    table = page.get_by_role("region", name="Normalized preview")
+    assert table.evaluate("node => node.scrollWidth > node.clientWidth")
+    page.get_by_role("button", name="Save dataset").click()
+    page.locator("#agent-workbench").wait_for()
+    ask(page, "Why did shipment performance decline last month?")
+    assert "75.00%" in page.locator("#summary").inner_text()
+    assert "25.00%" in page.locator("#answer-comparison").inner_text()
+    assert page.get_by_text("Recommended next steps", exact=True).is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert axe_violations(page) == []
+    with page.expect_download() as export:
+        page.get_by_role("button", name="Download report CSV").click()
+    csv_report = export.value.path().read_text(encoding="utf-8-sig")
+    assert "Period result" in csv_report and "75.00%" in csv_report and "Recommendation" in csv_report
+    page.evaluate("window.print = () => { window.reportPrinted = true; }")
+    page.get_by_role("button", name="Print or save PDF").click()
+    assert page.evaluate("window.reportPrinted")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.get_by_role("button", name="Ask a follow-up").click()
+    ask(page, "And by category?")
+    assert "Oct 2026" in page.locator("#summary").inner_text()
+    assert page.locator("#answer-comparison meter").count() >= 2
+
+
 def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_url):
     page.set_viewport_size({"width": 390, "height": 844})
     response = page.goto(base_url + "/overview")

@@ -6,12 +6,19 @@ remains available. The `X-Request-ID` response header ties requests to JSON logs
 
 ## Verify a Render deployment
 
-1. Add the `kaggle.json` Secret File in the service's Environment settings. Confirm the analyst and approver keys are
-   configured, then use **Manual Deploy → Deploy latest commit**. [Render build secrets](https://render.com/docs/docker-secrets)
-2. Check that `GET /ready` returns 200 and open `/scenario` to confirm that the Bengaluru investigation is live.
-   `/v1/config` lists the simulation's date range alongside the historical Olist range.
+1. Push the release commit to the branch connected to the existing Render service. Confirm `kaggle.json` is present
+   under **Environment → Secret Files**, and that distinct analyst and approver keys are configured. The Kaggle
+   credential is used by a temporary Docker build mount. Use **Manual Deploy → Deploy latest commit** and check the
+   commit in the deploy event. [Render build secrets](https://render.com/docs/docker-secrets)
+2. Check that `GET /ready` returns 200 and open `/scenario` to confirm the Bengaluru investigation. Open
+   `/?dataset=uploaded` and complete the example import to verify this release. `/v1/config` lists the simulation and
+   historical date ranges and reports whether a model is configured.
 3. Run `python -m eval.smoke --base <url>` with `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` configured. Add
    `--llm` to also exercise a live-model response. This test creates requests, approval records and a mock email.
+
+The existing free service can discard its filesystem on restart or scale-down. Persistent disks are unavailable for
+free web services. Free PostgreSQL expires after 30 days. For this assignment use the Docker Compose volume to retain
+workspace state locally, including the checkpoint database. [Render free services](https://render.com/docs/free)
 
 ## Send approved reports to a real inbox
 
@@ -31,10 +38,38 @@ remains available. The `X-Request-ID` response header ties requests to JSON logs
    **Prepare report** button. Prepare a report, switch to the private approver key, and confirm the destination.
 4. Look for **Accepted by email provider** on the approval and check for the message in the configured inbox.
    Provider acceptance precedes delivery to the recipient. The approval ID is sent as the idempotency key on retries.
+   Resend retains these keys for 24 hours. InsightPilot also preserves the acceptance record while its database persists.
    [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
 
 Demo sessions and `marketplace.example` reports use the in-app outbox. Inbox delivery uses an exact destination
 match. Changes to that destination apply at the time the report is released.
+
+## Check delivery exceptions
+
+Use the private analyst key for the one-shot runner. With a recipient, a breach creates a report in the approval
+queue. Omit the recipient for a metrics-only check. Example config for the built-in dispatch simulation:
+
+```json
+{
+  "dataset": "dispatch",
+  "earlier": {"start": "2026-09-01", "end": "2026-09-30"},
+  "later": {"start": "2026-10-01", "end": "2026-10-31"},
+  "threshold_pp": 5,
+  "recipient": "ops@marketplace.example"
+}
+```
+
+1. Save the configuration as `monitor.json`. Set `INSIGHTPILOT_ANALYST_KEY` in the environment of the process.
+2. Run `python -m scripts.check_monitor --config monitor.json`. For another instance provide `--base` with its
+   service URL. Record latency and failures in the normal application logs. Repeated checks for the same dataset,
+   date ranges, and recipient return the existing request ID after a report is queued.
+3. Open **Approvals** as the approver. Inspect the report and its evidence, then approve or reject it. For the demo
+   recipient, inspect **Audit log → Demo outbox**. The `/v1/monitor/check` API accepts the same JSON request.
+
+To check an import, set `dataset` to `uploaded` and include the saved `dataset_id`. List imports via `GET /v1/datasets`.
+The periods are inclusive, ordered, and within the selected dataset's coverage. To schedule a recurring check,
+run the same command with Windows Task Scheduler or `cron` against the durable local service. Update the date
+ranges and data when a new export arrives. The hosted demonstration uses a manual trigger while the service is awake.
 
 ## Groq is down or rate-limited
 
@@ -55,7 +90,9 @@ match. Changes to that destination apply at the time the report is released.
 2. An approver cannot decide a request made with the approver key. Make the request with the analyst key.
 3. `409` means it was already decided, so check `GET /v1/audit?request_id=...`.
 4. If the email failed, the action shows `failed` with a reason. `circuit_open` clears after 30 s. `GET /v1/health` shows the circuit state.
-5. A run cut off by a restart is marked as an error. Ask the question again. Paused approvals survive restarts only where `var/` persists, which is not the case on Render's free tier.
+5. On durable storage, a decision saved before its worker started is resumed on startup. If an in-flight send was
+   interrupted, check the outbox or provider first. The app marks interrupted work as an error so an operator can
+   check the outcome before creating another report. Free Render can discard `var/`.
 
 ## app.db is corrupt
 

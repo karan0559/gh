@@ -21,9 +21,14 @@ simulation and can also switch to Olist. **Try a live comparison** opens `/try` 
 **Prepare report** drafts and queues a report for approval. Demo users see the result in their own outbox.
 Private workspaces can send an approved report to a configured inbox. [Setup](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
 
+**Import CSV for agent analysis** maps a delivery export, shows data quality and a preview, and saves the normalized
+records to the workspace. Ask a question, inspect its evidence, follow up, and prepare or export a report. The
+**Upload a delivery CSV** option still provides a browser-only summary. [CSV workflow](#analyze-a-delivery-csv)
+
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
 A pending approval survived local container replacement on a named volume and produced one mock email after approval.
+The import and monitoring enhancements were verified locally. Deploy this revision on Render to enable them on the public service.
 
 ![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
 
@@ -96,9 +101,11 @@ flowchart TD
 | `check_delivery_stage` (`tools/delivery.py`) | For late orders: seller hand-over against transit, carrier-leg and promised days, distance |
 | `run_sql` (`tools/sql_guard.py`) | Guarded read-only SQL: parser checks, an SQLite authorizer and a read-only connection. Review text and customer location fields are blocked |
 | `lookup_glossary`, `get_schema`, `calc` | 12 knowledge documents (FTS5), readable columns, arithmetic without `eval` |
-| `send_report_email` | Only after an approver approves, only to `marketplace.example`, idempotent |
+| `send_report_email` | Releases the approved content to the demo outbox or configured private inbox using the approval ID as an idempotency key |
 
-The LLM never computes a number. If it fails at any step, the run continues on a fixed plan that follows the same playbook.
+The tools compute every metric. The LLM can choose and revise a plan, with bounded retries and a fixed playbook
+when the provider is unavailable. The answer identifies the mode. Uploaded datasets expose their available metrics
+and groupings to the agent and restrict it to typed analytical operations.
 
 | Evidence behind a claim | Approval queue |
 |---|---|
@@ -119,11 +126,57 @@ python -m api                         # then open http://127.0.0.1:8000
 
 - **LLM:** copy `.env.example` to `.env` and add a free Groq key. Without it, everything works on the fixed plan.
 - **Docker:** `docker compose up --build` (uses `dataset/`), then open http://127.0.0.1:8000.
+- **Docker without Kaggle:** `docker build --build-arg DATASET_SOURCE=fixture -t insightpilot:fixture .`, then
+  `docker run --rm -p 127.0.0.1:8000:8000 -v insightpilot-fixture-var:/app/var insightpilot:fixture`.
+  This uses fictitious Olist-format orders. The dispatch simulation and workspace CSV example also work.
 - **Render:** add the `kaggle.json` Secret File in the service's Environment settings, then deploy the current commit. The image reads the token from a temporary build mount. Generate distinct analyst and approver keys on the service. Add `GROQ_API_KEY` to enable the LLM. Check `/ready`, then run `python -m eval.smoke --base <url>` with the two smoke keys configured. [Render build secrets](https://render.com/docs/docker-secrets) · [Deployment runbook](docs/RUNBOOK.md)
 - **Terminal:** `python -m agent.run --no-llm "Why did the late-delivery rate rise in Q1 2018?"`.
 
 See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat model](docs/THREAT_MODEL.md) and
 [architecture decisions](docs/adr/).
+
+### Analyze a delivery CSV
+
+1. Open `/?dataset=uploaded`, choose workspace access, and open **Import a new CSV**. Download the example or
+   choose a UTF-8 CSV with at most 1 MB, 10,000 orders, and 40 columns. Export Excel sheets as UTF-8 CSV first.
+2. Select **Preview mapping**. Map the order ID, promised date, and delivered date. Optional columns are order
+   date, destination, category, and shipment status. Select a date order if slash-form dates are ambiguous.
+3. Inspect the missing counts, duplicates, validation issues, and normalized rows. If you change a mapping,
+   preview again before saving. A blank delivered date counts as unknown and stays out of the delivered-rate denominator.
+4. Ask “Why did shipment performance decline last month?” With the sample you'll see 25% late in September,
+   75% in October, and destination and category contributions. Use **Ask a follow-up** to carry the period and
+   metric into “And by category?” The latest month is anchored to the file. Orders are grouped by order date
+   when it is mapped, otherwise by promised date. Reports display coverage and evidence about the mapped fields.
+5. Export the verified report via **Download report CSV** or **Print or save PDF**. **Prepare report** starts
+   an approval. Deleting a dataset removes its normalized rows. Earlier reports and audit entries are retained.
+
+The workspace import sends the file to the service for validation. Only normalized dates, short operational group
+labels, and delivery flags are stored. Use de-identified exports. Private LLM mode can share aggregate results and
+group labels with the configured provider. Use `/?dataset=upload` for a quick analysis entirely in the browser.
+
+### Architecture and operations
+
+```mermaid
+flowchart LR
+    UI[Workspace and public demo] --> API[FastAPI and role gate]
+    API --> APP[(SQLite workspace state)]
+    API --> ING[CSV validation and normalization]
+    ING --> APP
+    APP --> TMP[(Scoped analytical database)]
+    API --> GRAPH[LangGraph]
+    GRAPH --> CK[(SQLite checkpoints)]
+    GRAPH --> KB[Enterprise glossary and playbooks]
+    GRAPH --> SQL[Governed analytics]
+    SQL --> TMP
+    SQL --> BUILTIN[(Historical and simulation data)]
+    API --> APPROVAL[Approver decision and resume worker]
+    APPROVAL --> DELIVERY[Demo outbox or Resend]
+```
+
+`app.db` stores scoped datasets, requests, results, decisions, audit rows, delivery state, and monitoring deduplication.
+`checkpoints.db` stores graph state. Docker Compose mounts both under `/app/var`. The private monitoring API and
+one-shot CLI can compare two date ranges, investigate a threshold breach, and queue a report for approval. Run the
+CLI manually or from an operating-system scheduler. [Monitoring configuration and API](docs/RUNBOOK.md#check-delivery-exceptions)
 
 ## Evaluation
 
@@ -159,6 +212,12 @@ The one failure, `glo-04` ("Who can receive reports?"), passed when rerun after 
 policy. The full score above records the run before that follow-up fix. Three qualitative finding checks still need
 human sign-off.
 
+The enhancement rerun passed **30 of 30** Olist fixed-plan cases and **29 of 30** fault-injected cases. The shipping
+CSV evaluation passed **7 of 7** fixed-plan cases. A scripted model test exercised tool selection, a denied tool
+request, replanning, and a verified answer. The enhancement did not run a new live model or send real email.
+`python -m eval.imports` reruns the new cases. `python -m eval.imports --live` explicitly opts in to uncached provider
+requests for the fictional sample if the operator supplies a model key. [Audit and validation](docs/ENHANCEMENT_AUDIT.md)
+
 ## Known limits
 
 - **Correlation, not cause.** Every finding is observational. The agent says where and when lateness changed; why is not in the data.
@@ -172,7 +231,9 @@ human sign-off.
 - **The data licence is non-commercial.** It suits a learning project; the same data could not serve a paying client.
 - **Render needs a Kaggle token at build time,** as the secret file `kaggle.json`. The first Render build failed on 23 Nov without that file. CI builds the fixture image, and the real-data image was built locally from the nine Olist CSVs. The Kaggle download on Render still needs verification.
 - **Single process, free tier.** LLM runs go one at a time (about a minute for a root cause, because of 8,000 tokens a minute). No-LLM runs and approvals use separate workers. Free-tier storage is not durable.
-- **Demo integrations and identity.** The knowledge base is bundled with the application, the outbox is simulated, and the analyst and approver have shared role keys. Real enterprise use needs connected knowledge sources and a delivery provider, individual identities, and durable audit storage.
+- **Integrations and identity.** Knowledge is bundled. Demo delivery stays in the outbox. The optional private inbox integration requires Resend configuration and an inbox check. Private roles use shared keys.
+- **Monitoring scope.** Fixed-period, late-rate threshold checks work on datasets already present. Imported files are static snapshots. Free Render can sleep, and there is no resident scheduler or live feed.
+- **Import scope.** Workspace imports cover delivery records with the required dates. Excel requires CSV export. Predictive scoring and cross-dataset comparisons remain future work.
 - **The legacy synthetic generator remains as a test fixture only** (`data/generate.py`). Its planted story is no longer a product claim; the synthetic-phase results are archived in `eval/archive/`.
 
 ## Data attribution

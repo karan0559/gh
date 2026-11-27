@@ -14,14 +14,16 @@ keys. Hosted visitors can also start browser-scoped demo sessions using either d
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import os
 import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,6 +32,7 @@ from typing import Any, Literal, cast
 import httpx
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -39,7 +42,7 @@ from agent.graph import AgentDeps, RunRecord, resume_question, run_question, str
 from agent.llm import LLMError, LLMProvider, describe_provider, provider_from_env
 from agent.registry import execute_tool
 from agent.run import new_request_id
-from agent.store import AppStore, DecisionError
+from agent.store import AppStore, DatasetError, DecisionError, MonitorAlertExists
 from api.middleware import BodyLimitMiddleware, ObservabilityMiddleware, OriginGuardMiddleware
 from api.observability import (
     bind_request_id,
@@ -54,6 +57,15 @@ from api.observability import (
 from api.ratelimit import RateLimiter
 from api.visitor import DEMO_COOKIE, DEMO_SESSION_AGE, Access, DemoSessions, Role
 from data.dispatch_scenario import build_dispatch_database
+from data.imports import (
+    MAX_UPLOAD_BODY,
+    ImportErrorDetail,
+    ImportInput,
+    ImportPreview,
+    ImportProfile,
+    inspect_import,
+    materialize,
+)
 from enterprise_mock.app import create_mock_app
 from tools.dataset import (
     ATTRIBUTION,
@@ -79,7 +91,7 @@ DEMO_JOBS_PENDING = 4
 DemoQuarter = Literal["2017Q3", "2017Q4", "2018Q1", "2018Q2"]
 DemoState = Literal["SP", "RJ", "MG", "PR", "BA"]
 DispatchState = Literal["MH", "DL", "TG"]
-WorkspaceDataset = Literal["historical", "dispatch"]
+WorkspaceDataset = Literal["historical", "dispatch", "uploaded"]
 DISPATCH_NAME = "Bengaluru dispatch simulation"
 INBOX_ENV = {"api_key": "RESEND_API_KEY", "sender": "INSIGHTPILOT_MAIL_FROM", "recipient": "INSIGHTPILOT_MAIL_TO"}
 
@@ -128,6 +140,17 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=MAX_QUESTION_CHARS)
     use_llm: bool = True
     dataset: WorkspaceDataset = "historical"
+    dataset_id: str | None = Field(default=None, pattern=r"^ds-[0-9a-f]{32}$")
+    follow_up_to: str | None = Field(default=None, max_length=64)
+
+
+class MonitorRequest(BaseModel):
+    dataset: WorkspaceDataset = "dispatch"
+    dataset_id: str | None = Field(default=None, pattern=r"^ds-[0-9a-f]{32}$")
+    earlier: Period
+    later: Period
+    threshold_pp: float = Field(default=5, gt=0, le=100)
+    recipient: str | None = Field(default=None, max_length=200)
 
 
 class DecisionRequest(BaseModel):
@@ -299,7 +322,8 @@ def create_app(
     store = AppStore(settings.app_db)
     interrupted = store.mark_unfinished_as_interrupted()
     settings.checkpoint_db.parent.mkdir(parents=True, exist_ok=True)
-    saver = SqliteSaver(sqlite3.connect(settings.checkpoint_db, check_same_thread=False))
+    checkpoint_connection = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
+    saver = SqliteSaver(checkpoint_connection)
     breaker = CircuitBreaker()
     inbox_breaker = CircuitBreaker()
     inbox = None if settings.demo_keys else settings.inbox
@@ -316,10 +340,26 @@ def create_app(
     router = APIRouter()
     mock_service_key = secrets.token_urlsafe(32)
 
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        for row in store.queued_resumes():
+            action = "reject" if row["decision_status"] == "rejected" else "edit" if row["edited"] else "approve"
+            target = demo_executor if row["demo_id"] else fast_executor
+            target.submit(
+                run_resume,
+                row["request_id"],
+                {"action": action, "decided_by": row["decided_by"]},
+                row["decided_by"],
+                row["dataset"],
+                bool(row["demo_id"]),
+            )
+        yield
+
     app = FastAPI(
         title="InsightPilot",
         version="1.0.0",
-        description="Agentic delivery-operations analytics on the real Olist marketplace data.",
+        description="Agentic delivery-operations analytics on built-in and imported datasets.",
+        lifespan=lifespan,
     )
     app.state.store = store
     app.state.breaker = breaker
@@ -329,11 +369,19 @@ def create_app(
     if inbox:
         app.state.inbox_client_factory = httpx.Client
     app.state.limiter = limiter
-    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
+    upload_paths = {
+        f"/{prefix}/{route}": MAX_UPLOAD_BODY for prefix in ("v1", "api") for route in ("datasets", "datasets/preview")
+    }
+    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes, path_limits=upload_paths)
     app.add_middleware(OriginGuardMiddleware, allowed_origins=settings.allowed_origins)
     app.add_middleware(ObservabilityMiddleware)  # added last, so it is outermost and sees every refusal
     if interrupted:
         store.audit("system", "restart_interrupted_runs", detail={"count": interrupted})
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
+        problems = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
+        return JSONResponse(status_code=422, content={"detail": problems})
 
     def send_email(approval_id: str) -> dict[str, Any]:
         if inbox:
@@ -348,28 +396,46 @@ def create_app(
             return send_report_email(store, approval_id, client, "", breaker).model_dump()
 
     @contextmanager
-    def dataset_database(dataset: WorkspaceDataset) -> Iterator[Path]:
+    def dataset_database(dataset: WorkspaceDataset, upload: dict[str, Any] | None = None) -> Iterator[Path]:
         if dataset == "historical":
             yield settings.db_path
             return
-        with TemporaryDirectory(prefix="insightpilot-dispatch-") as directory:
+        with TemporaryDirectory(prefix="insightpilot-data-") as directory:
             root = Path(directory)
-            database = root / "dispatch.db"
-            build_dispatch_database(root / "orders", database)
+            database = root / "orders.db"
+            if dataset == "uploaded":
+                if upload is None:
+                    raise DatasetError("The imported dataset was removed.")
+                materialize(database, upload["rows_json"])
+            else:
+                build_dispatch_database(root / "orders", database)
             yield database
 
     def deps(
-        database: Path, dataset: WorkspaceDataset, chosen: LLMProvider | None, role: str, guest: bool
+        database: Path,
+        dataset: WorkspaceDataset,
+        chosen: LLMProvider | None,
+        role: str,
+        guest: bool,
+        upload: dict[str, Any] | None = None,
+        previous_question: str | None = None,
     ) -> AgentDeps:
+        profile = ImportProfile.model_validate_json(upload["profile_json"]) if upload else None
         return AgentDeps(
             database,
             chosen,
             store,
             send_email,
             role,
-            data_window=DISPATCH_WINDOW if dataset == "dispatch" else HISTORICAL_WINDOW,
+            data_window=profile.window if profile else DISPATCH_WINDOW if dataset == "dispatch" else HISTORICAL_WINDOW,
             recipient_policy=inbox.policy if inbox and not guest else policy_problems,
+            import_profile=profile,
+            previous_question=previous_question,
         )
+
+    def request_upload(request_id: str) -> dict[str, Any] | None:
+        job = store.get_request(request_id)
+        return store.get_dataset(job["dataset_id"], job["demo_id"]) if job and job["dataset_id"] else None
 
     def stamped(request_id: str, trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{"request_id": request_id, **entry} for entry in trace]
@@ -415,7 +481,13 @@ def create_app(
         log_event("run_failed", error=type(error).__name__)
 
     def run_new(
-        request_id: str, question: str, chosen: LLMProvider | None, role: str, dataset: WorkspaceDataset, guest: bool
+        request_id: str,
+        question: str,
+        chosen: LLMProvider | None,
+        role: str,
+        dataset: WorkspaceDataset,
+        guest: bool,
+        previous_question: str | None = None,
     ) -> None:
         with queue_lock:
             if request_id in llm_queue:
@@ -424,10 +496,11 @@ def create_app(
             started = time.monotonic()
             log_event("run_started", role=role, mode="llm" if chosen else "fixed_plan")
             try:
-                with dataset_database(dataset) as database:
+                upload = request_upload(request_id) if dataset == "uploaded" else None
+                with dataset_database(dataset, upload) as database:
                     record = stream_question(
                         question,
-                        deps(database, dataset, chosen, role, guest),
+                        deps(database, dataset, chosen, role, guest, upload, previous_question),
                         request_id,
                         lambda trace: on_step(request_id, trace),
                         saver,
@@ -439,11 +512,14 @@ def create_app(
     def run_resume(
         request_id: str, decision: dict[str, Any], role: str, dataset: WorkspaceDataset, guest: bool
     ) -> None:
+        if not store.claim_resume(request_id):
+            return
         with request_context(request_id):
             log_event("run_resumed", role=role, action=decision.get("action"))
             try:
-                with dataset_database(dataset) as database:
-                    context = deps(database, dataset, None, role, guest)
+                upload = request_upload(request_id) if dataset == "uploaded" else None
+                with dataset_database(dataset, upload) as database:
+                    context = deps(database, dataset, None, role, guest, upload)
                     finish(request_id, resume_question(context, request_id, decision, saver), None)
             except Exception as error:  # noqa: BLE001
                 fail(request_id, error)
@@ -623,12 +699,77 @@ def create_app(
         finally:
             dispatch_slots.release()
 
-    @router.post("/requests", status_code=202)
-    def ask(body: AskRequest, access: Access = Depends(workspace_access)) -> dict[str, str]:
+    @router.get("/datasets")
+    def datasets(access: Access = Depends(workspace_access)) -> list[dict[str, Any]]:
+        rows = store.list_datasets(access.demo_id)
+        for row in rows:
+            row["profile"] = ImportProfile.model_validate_json(row.pop("profile_json")).model_dump()
+        return rows
+
+    @router.post("/datasets/preview")
+    def preview_dataset(body: ImportInput, access: Access = Depends(workspace_access)) -> ImportPreview:
+        limiter.check(f"imports:{access.demo_id or 'private'}", 12)
+        limiter.check("imports:all", 40)
+        try:
+            preview, _ = inspect_import(body)
+        except ImportErrorDetail as error:
+            raise HTTPException(422, str(error)) from error
+        return preview
+
+    @router.post("/datasets", status_code=201)
+    def save_dataset(body: ImportInput, access: Access = Depends(workspace_access)) -> dict[str, Any]:
+        limiter.check(f"imports:{access.demo_id or 'private'}", 12)
+        limiter.check("imports:all", 40)
+        try:
+            preview, rows = inspect_import(body)
+        except ImportErrorDetail as error:
+            raise HTTPException(422, str(error)) from error
+        if not preview.profile or preview.issues:
+            raise HTTPException(422, "Resolve the issues in the import preview before saving this dataset.")
+        name = body.name.strip()
+        if not name or any(ord(character) < 32 for character in name):
+            raise HTTPException(422, "Enter a short dataset name.")
+        try:
+            dataset_id = store.save_dataset(
+                access.demo_id,
+                name,
+                preview.profile.model_dump_json(),
+                json.dumps([row.model_dump(mode="json") for row in rows]),
+            )
+        except DatasetError as error:
+            raise HTTPException(409, str(error)) from error
+        store.audit(
+            access.role,
+            "dataset_created",
+            detail={"dataset_id": dataset_id, "orders": preview.profile.orders},
+            demo_id=access.demo_id,
+        )
+        return {"dataset_id": dataset_id, "name": name, "profile": preview.profile.model_dump()}
+
+    @router.delete("/datasets/{dataset_id}", status_code=204)
+    def delete_dataset(dataset_id: str, access: Access = Depends(workspace_access)) -> Response:
+        try:
+            if not store.delete_dataset(dataset_id, access.demo_id):
+                raise HTTPException(404, "Dataset not found.")
+        except DatasetError as error:
+            raise HTTPException(409, str(error)) from error
+        store.audit(access.role, "dataset_deleted", detail={"dataset_id": dataset_id}, demo_id=access.demo_id)
+        return Response(status_code=204)
+
+    def submit_analysis(body: AskRequest, access: Access, monitor_key: str | None = None) -> dict[str, str]:
         if body.dataset == "historical" and not settings.db_path.is_file():
             raise HTTPException(503, f"{settings.db_path} does not exist. Run: python scripts/load_real_data.py")
         if access.demo_id is None:
             limiter.check(f"run:{access.role}", settings.run_limit_per_minute)
+        if (body.dataset == "uploaded") != bool(body.dataset_id):
+            raise HTTPException(422, "Choose an imported dataset before starting this analysis.")
+        previous = None
+        if body.follow_up_to:
+            previous = own_request(body.follow_up_to, access)
+            if previous["dataset"] != body.dataset or previous["dataset_id"] != body.dataset_id:
+                raise HTTPException(422, "Follow-ups must use the same dataset as the prior investigation.")
+            if previous["status"] not in ("done", "awaiting_approval"):
+                raise HTTPException(409, "Wait for the prior investigation to finish first.")
         chosen = provider if body.use_llm and access.demo_id is None else None
         mode = "llm" if chosen else "fixed_plan"
         request_id = new_request_id()
@@ -636,27 +777,126 @@ def create_app(
         question = body.question.strip()
         demo_job = reserve_demo_job(access)
         try:
-            store.create_request(request_id, question, mode, access.role, access.demo_id, body.dataset)
+            try:
+                store.create_request(
+                    request_id,
+                    question,
+                    mode,
+                    access.role,
+                    access.demo_id,
+                    body.dataset,
+                    body.dataset_id,
+                    body.follow_up_to,
+                    monitor_key,
+                )
+            except DatasetError as error:
+                raise HTTPException(404, str(error)) from error
             store.audit(
                 access.role, "request_created", request_id, detail={"question": question, "dataset": body.dataset}
             )
+            previous_question = previous["question"] if previous else None
             if demo_job:
-                queue_demo_job(run_new, request_id, question, None, access.role, body.dataset, True)
+                queue_demo_job(run_new, request_id, question, None, access.role, body.dataset, True, previous_question)
             elif chosen:
                 with queue_lock:
                     llm_queue.append(request_id)
-                executor.submit(run_new, request_id, question, chosen, access.role, body.dataset, False)
+                executor.submit(
+                    run_new, request_id, question, chosen, access.role, body.dataset, False, previous_question
+                )
             else:
-                fast_executor.submit(run_new, request_id, question, None, access.role, body.dataset, False)
+                fast_executor.submit(
+                    run_new, request_id, question, None, access.role, body.dataset, False, previous_question
+                )
         except Exception:
             if demo_job:
                 demo_slots.release()
             raise
         return {"request_id": request_id, "mode": mode}
 
+    @router.post("/requests", status_code=202)
+    def ask(body: AskRequest, access: Access = Depends(workspace_access)) -> dict[str, str]:
+        return submit_analysis(body, access)
+
+    @router.post("/monitor/check")
+    def monitor(body: MonitorRequest, access: Access = Depends(private_access)) -> dict[str, Any]:
+        if access.role != "analyst":
+            raise HTTPException(403, "An analyst key is required to run monitoring.")
+        limiter.check("monitor:checks", 12)
+        if body.earlier.end >= body.later.start or (body.dataset == "uploaded") != bool(body.dataset_id):
+            raise HTTPException(422, "Choose a dataset and two non-overlapping periods in order.")
+        upload = store.get_dataset(body.dataset_id, access.demo_id) if body.dataset_id else None
+        if body.dataset_id and upload is None:
+            raise HTTPException(404, "Dataset not found.")
+        profile = ImportProfile.model_validate_json(upload["profile_json"]) if upload else None
+        window = profile.window if profile else DISPATCH_WINDOW if body.dataset == "dispatch" else HISTORICAL_WINDOW
+        if body.earlier.start < window[0] or body.later.end > window[1]:
+            raise HTTPException(422, "Choose periods within this dataset's coverage.")
+        recipient = None
+        if body.recipient:
+            try:
+                recipient = SendEmailArgs(to=[body.recipient], subject="Monitor", body="Monitor").to[0]
+            except ValidationError as error:
+                raise HTTPException(422, "Enter a valid report recipient.") from error
+            issues = (inbox.policy if inbox else policy_problems)([recipient])
+            if issues:
+                raise HTTPException(422, "Choose an authorized report recipient.")
+        comparison = ComparisonRequest(metric="late_delivery_rate", period_a=body.earlier, period_b=body.later)
+        with dataset_database(body.dataset, upload) as database:
+            call = execute_tool(database, "compare_periods", comparison.model_dump(mode="json"))
+        if not call.ok or not call.result:
+            raise HTTPException(503, "The monitoring comparison could not run.")
+        change = call.result["total"]["change"]
+        breached = change is not None and change >= body.threshold_pp
+        outcome: dict[str, Any] = {
+            "threshold_pp": body.threshold_pp,
+            "breached": breached,
+            "comparison": call.result,
+            "status": "no_data" if change is None else "exception" if breached else "within_threshold",
+        }
+        if breached and recipient:
+            key = hashlib.sha256(
+                json.dumps(
+                    [
+                        body.dataset,
+                        body.dataset_id,
+                        body.earlier.model_dump(mode="json"),
+                        body.later.model_dump(mode="json"),
+                        recipient,
+                    ],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+            question = (
+                f"Email a report on why the late-delivery rate increased from {body.earlier.start} "
+                f"to {body.earlier.end} and {body.later.start} to {body.later.end} to {recipient}"
+            )
+            try:
+                request = submit_analysis(
+                    AskRequest(question=question, dataset=body.dataset, dataset_id=body.dataset_id, use_llm=False),
+                    access,
+                    key,
+                )
+                outcome.update(request_id=request["request_id"], status="investigation_queued")
+            except MonitorAlertExists as previous:
+                outcome.update(request_id=previous.request_id, status="already_queued")
+        store.audit(
+            access.role,
+            "monitor_checked",
+            outcome.get("request_id"),
+            detail={
+                "dataset": body.dataset,
+                "threshold_pp": body.threshold_pp,
+                "change_pp": change,
+                "status": outcome["status"],
+            },
+        )
+        return outcome
+
     @router.get("/requests/{request_id}")
     def status(request_id: str, access: Access = Depends(workspace_access)) -> dict[str, Any]:
         job = own_request(request_id, access)
+        if job["status"] == "queued_resume":
+            job["status"] = "running"
         bind_request_id(request_id)
         metrics = store.get_metrics(request_id)
         if metrics:
@@ -693,23 +933,19 @@ def create_app(
                 edited = SendEmailArgs.model_validate(body.args or {}).model_dump()
             except ValidationError as error:
                 raise HTTPException(422, f"Edited arguments are invalid: {error.errors()[0]['msg']}") from error
-            if inbox and access.demo_id is None and inbox.permits(edited["to"]):
-                if any(edited[field] != approval.proposed_args[field] for field in ("subject", "body")):
-                    raise HTTPException(
-                        422, "Inbox delivery requires the verified report text. Edit its recipient only."
-                    )
+            if any(edited[field] != approval.proposed_args[field] for field in ("subject", "body")):
+                raise HTTPException(422, "Edit recipients only. Submit a new report to change the verified text.")
         demo_job = reserve_demo_job(access)
         try:
+            detail: dict[str, Any] = {"reason": body.reason, "edited": edited is not None}
+            args = None if body.action == "reject" else edited or approval.proposed_args
+            if args:
+                policy = inbox.policy if inbox and access.demo_id is None else policy_problems
+                detail["policy"] = policy(args["to"])
             try:
-                decided = store.decide(approval_id, body.action, access.role, edited, body.reason)
+                decided = store.decide(approval_id, body.action, access.role, edited, body.reason, resume_detail=detail)
             except DecisionError as error:
                 raise HTTPException(409, str(error)) from error
-            detail: dict[str, Any] = {"reason": body.reason, "edited": edited is not None}
-            if decided.final_args:
-                policy = inbox.policy if inbox and access.demo_id is None else policy_problems
-                detail["policy"] = policy(decided.final_args["to"])
-            store.audit(access.role, f"approval_{decided.status}", decided.request_id, approval_id, detail)
-            store.update_request(decided.request_id, status="running")
             decision = {"action": body.action, "decided_by": access.role}
             if demo_job:
                 queue_demo_job(run_resume, decided.request_id, decision, access.role, job["dataset"], True)

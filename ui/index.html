@@ -65,6 +65,7 @@
             <option value="dispatch">Dispatch simulation</option>
             <option value="historical">Historical Olist orders</option>
             <option value="upload">Upload a delivery CSV</option>
+            <option value="uploaded">Import CSV for agent analysis</option>
           </select>
           <p class="dataset-name" id="dataset-name">Bengaluru dispatch simulation</p>
           <dl class="dataset-meta" id="dataset-window">
@@ -73,6 +74,35 @@
           <div class="dataset-source" id="dataset-source" hidden></div>
         </aside>
         <div class="workbench">
+          <section id="import-workbench" class="ask" aria-labelledby="import-title" hidden>
+            <div><h2 id="import-title">Workspace datasets</h2><p class="muted">Import a delivery CSV to ask the agent questions and prepare reports.</p></div>
+            <button id="import-sign-in" class="btn" type="button" hidden>Choose workspace access</button>
+            <div id="import-controls" class="view" hidden>
+              <div class="field">
+                <label class="label" for="saved-dataset">Saved datasets</label>
+                <div class="upload-actions"><select id="saved-dataset" class="input"></select><button id="delete-dataset" class="btn" type="button" disabled>Delete dataset</button></div>
+                <p id="dataset-delete-note" class="hint">Deleting a dataset removes its normalized records. Existing reports and audit entries are retained.</p>
+                <div class="upload-actions" id="dataset-delete-confirm" hidden><button class="btn btn-danger" id="confirm-dataset-delete" type="button">Confirm deletion</button><button class="btn" id="cancel-dataset-delete" type="button">Cancel</button></div>
+              </div>
+              <details id="new-import" class="upload-format">
+                <summary>Import a new CSV</summary>
+                <div class="view import-form">
+                  <p class="hint">Preview sends the file to the workspace. The service stores mapped fields after you save. Choose the browser-only CSV view when you want to keep data on this device.</p>
+                  <div class="field"><label class="label" for="agent-csv">CSV for agent analysis</label><input id="agent-csv" class="input upload-file" type="file" accept=".csv,text/csv"></div>
+                  <div class="field"><label class="label" for="import-name">Dataset name</label><input id="import-name" class="input" maxlength="80" placeholder="October deliveries"></div>
+                  <div class="field"><label class="label" for="import-date-order">Date order</label><select id="import-date-order" class="input"><option value="auto">ISO or unambiguous dates</option><option value="day_first">Day first</option><option value="month_first">Month first</option></select></div>
+                  <div class="upload-actions"><button id="preview-import" class="btn" type="button">Preview mapping</button><a class="upload-link" href="/static/import-example.csv" download>Download example CSV</a></div>
+                  <div id="import-preview" class="view" hidden>
+                    <h3>Map file columns</h3><p class="hint">Order ID and both date columns are required. The delivery date may be blank for an individual order.</p>
+                    <div id="import-mapping" class="mapping-grid"></div>
+                    <div id="import-quality" class="view"></div>
+                    <button id="save-import" class="btn btn-primary" type="button" disabled>Save dataset</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <p id="import-status" class="hint" role="status"></p><p id="import-error" class="field-error" role="alert" hidden></p>
+          </section>
           <div id="agent-workbench" class="view">
           <form id="ask-form" class="ask" autocomplete="off">
             <div class="field">
@@ -86,6 +116,7 @@
                 <button id="ask-button" class="btn btn-primary" type="submit">Run analysis</button>
               </div>
             </div>
+            <div class="upload-actions" id="follow-up-state" hidden><p class="hint">Uses the previous investigation’s metric or dates where omitted.</p><button id="cancel-follow-up" class="btn" type="button">Clear follow-up</button></div>
             <p id="report-delivery-mode" class="hint report-mode">Approval required · Demo outbox</p>
           </form>
 
@@ -95,6 +126,7 @@
         </section>
 
         <section id="run" class="view" hidden aria-labelledby="run-question">
+          <h1 class="print-only">Delivery investigation</h1>
           <div class="run-head">
             <span class="label">Question</span>
             <h2 id="run-question"></h2>
@@ -116,8 +148,10 @@
             <div id="banners" class="view"></div>
             <p id="summary" class="summary"></p>
             <div id="answer-comparison" hidden></div>
+            <section id="recommendations" class="section" aria-label="Recommendations" hidden></section>
             <div id="assumptions" class="assumptions" hidden></div>
             <div id="actions" class="view"></div>
+            <div class="upload-actions report-tools"><button id="follow-up" class="btn" type="button">Ask a follow-up</button><button id="print-report" class="btn" type="button" hidden>Print or save PDF</button><button id="download-report" class="btn" type="button" hidden>Download report CSV</button></div>
           </section>
 
           <div id="tabs" class="tablist" role="tablist" aria-label="Answer details" hidden>
@@ -252,5 +286,6 @@
 
   <script src="/static/app.js" defer></script>
   <script src="/static/delivery-upload.js" defer></script>
+  <script src="/static/workspace-import.js" defer></script>
 </body>
 </html>

@@ -34,8 +34,14 @@ from tools.metrics import (
     period_params,
 )
 
-Dimension = Literal["customer_state", "seller", "seller_state"]
-DIMENSION_COLUMNS = {"customer_state": "customer_state", "seller": "seller_id", "seller_state": "seller_state"}
+Dimension = Literal["customer_state", "seller", "seller_state", "destination", "category"]
+DIMENSION_COLUMNS = {
+    "customer_state": "customer_state",
+    "seller": "seller_id",
+    "seller_state": "seller_state",
+    "destination": "destination",
+    "category": "category",
+}
 RECONCILIATION_TOLERANCE = 1e-6
 OTHER_GROUP = "all_other"
 BASE_LABELS = {

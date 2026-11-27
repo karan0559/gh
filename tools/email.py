@@ -11,12 +11,13 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from html import escape
 from typing import Any, Literal, Protocol
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
-from agent.store import AppStore
+from agent.store import AppStore, args_hash
 from tools.errors import ToolError
 from tools.evidence import evidence_id
 from tools.glossary import get_document
@@ -199,6 +200,8 @@ def send_report_email(
         raise ApprovalRequiredError("No approval record exists for this send.")
     if approval.status != "approved" or approval.final_args is None:
         raise ApprovalRequiredError(f"This send is {approval.status}, not approved.")
+    if approval.approved_args_hash and approval.approved_args_hash != args_hash(approval.final_args):
+        raise ApprovalRequiredError("The approved report changed. Submit it for a new approval.")
     if approval.execution and approval.execution.get("message_id"):
         return EmailResult(**{**approval.execution, "duplicate": True})
     args = SendEmailArgs.model_validate(approval.final_args)
@@ -208,10 +211,17 @@ def send_report_email(
     if problems:
         raise PolicyViolationError(problems[0])
     if inbox:
+        body_html = escape(args.body).replace("\n", "<br>\n")
+        html = (
+            '<main style="max-width:640px;margin:24px auto;padding:16px;font:16px/1.6 Arial,sans-serif;color:#201f20">'
+            '<p style="font-weight:bold;color:#2448c2">InsightPilot</p>'
+            f'<h1 style="font-size:22px;line-height:1.3">{escape(args.subject)}</h1>'
+            f"<p>{body_html}</p></main>"
+        )
         payload, attempts = _post(
             client,
             "https://api.resend.com/emails",
-            {"from": inbox.sender, "to": args.to, "subject": args.subject, "text": args.body},
+            {"from": inbox.sender, "to": args.to, "subject": args.subject, "text": args.body, "html": html},
             approval_id,
             breaker,
             sleep,

@@ -20,7 +20,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
-from agent import fallback, prompts
+from agent import fallback, import_analysis, prompts
 from agent.entities import (
     Entities,
     classify_by_rules,
@@ -37,9 +37,10 @@ from agent.entities import (
 from agent.guardrails import injection_reason, personal_data_in
 from agent.llm import LLMError, LLMProvider, TokenUsage, ask_json
 from agent.registry import ToolCall, execute_tool, execute_with_retries, schema_hint
-from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, PlannedStep, UsageSummary
+from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, Finding, PlannedStep, UsageSummary
 from agent.store import AppStore
 from agent.verify import Problem, Verification, verify_draft
+from data.imports import ImportProfile
 from tools.dataset import DISPATCH_WINDOW, HISTORICAL_WINDOW, DataWindow
 from tools.email import SendEmailArgs, policy_problems
 from tools.errors import ToolError
@@ -102,6 +103,8 @@ class AgentDeps:
     fault_seed: int = 0
     data_window: DataWindow = HISTORICAL_WINDOW
     recipient_policy: Callable[[list[str]], list[str]] = policy_problems
+    import_profile: ImportProfile | None = None
+    previous_question: str | None = None
 
 
 def _usage_update(tally: TokenUsage) -> dict[str, int]:
@@ -151,6 +154,18 @@ class AgentNodes:
         self._schema_hint: str | None = None
 
     def _planning_system(self) -> str:
+        if profile := self.deps.import_profile:
+            return (
+                prompts.planning_system(
+                    f"Imported delivery orders. Available metrics: {', '.join(profile.metrics)}. "
+                    f"Available dimensions: {', '.join(profile.dimensions) or 'none'}. "
+                    f"Periods use {profile.cohort}. Use destination or category for imported groups.",
+                    import_analysis.TOOLS,
+                )
+                .replace("real Olist data, Brazil", "a user-supplied delivery CSV")
+                .replace("Currency is BRL.", "")
+                + "\nAssessment and tool purpose appear in the workspace. Give brief public evidence summaries."
+            )
         if self._schema_hint is None:
             self._schema_hint = schema_hint(self.deps.db_path)
         system = prompts.planning_system(self._schema_hint)
@@ -163,6 +178,22 @@ class AgentNodes:
         question = state["question"]
         window = self.deps.data_window
         entities = extract_entities(question, window)
+        if profile := self.deps.import_profile:
+            entities = import_analysis.enrich(entities, question, profile)
+        if previous := self.deps.previous_question:
+            prior = extract_entities(previous, window)
+            if profile:
+                prior = import_analysis.enrich(prior, previous, profile)
+            entities = entities.model_copy(
+                update={
+                    "metric": entities.metric or prior.metric,
+                    "periods": entities.periods or prior.periods,
+                    "assumptions": [
+                        *entities.assumptions,
+                        "Reused the metric or dates from the linked investigation when omitted.",
+                    ],
+                }
+            )
         blocked = injection_reason(question)
         if blocked:
             return {
@@ -184,6 +215,10 @@ class AgentNodes:
         tally = TokenUsage()
         mode, note = state["mode"], ""
         by_rules = classification = classify_by_rules(question, entities)
+        if profile and classification.intent != "report_share" and import_analysis.INVESTIGATE.search(question):
+            by_rules = classification = classification.model_copy(update={"intent": "root_cause", "confidence": 0.8})
+        if profile and classification.intent == "unknown" and entities.metric:
+            by_rules = classification = classification.model_copy(update={"intent": "kpi_lookup", "confidence": 0.8})
         explicit_definition = by_rules.intent == "definition" and (
             _REPORT_RECIPIENTS.search(question) is not None or _bare_metric_definition(question, entities)
         )
@@ -191,7 +226,10 @@ class AgentNodes:
             mode, note = "fixed_plan", "Used the glossary for this definition or policy question."
         elif mode == "llm":
             system = prompts.INTERPRET_SYSTEM
-            if window == DISPATCH_WINDOW:
+            if profile:
+                system = system.replace("Brazilian state code such as SP or RJ, or null", "null for an uploaded CSV")
+                system += f"\nImported groupings available: {', '.join(profile.dimensions) or 'none'}."
+            elif window == DISPATCH_WINDOW:
                 system = system.replace("Brazilian state code such as SP or RJ", "Indian state code such as MH or DL")
             try:
                 classification = ask_json(
@@ -284,6 +322,18 @@ class AgentNodes:
                 "cancellations, orders or policies, with a period such as 'Q1 2018'?",
             }
         window = self.deps.data_window
+        if profile := self.deps.import_profile:
+            if classification.intent != "definition" and (
+                entities.stage
+                or (entities.metric and entities.metric not in profile.metrics)
+                or entities.group_by not in (None, "month", "quarter", "lateness", *profile.dimensions)
+            ):
+                return {
+                    "status": "not_supported",
+                    "summary": "This import does not contain the fields needed for that analysis. "
+                    f"Available metrics: {', '.join(profile.metrics)}. Available breakdowns: "
+                    f"{', '.join(profile.dimensions) or 'none'}.",
+                }
         if window == DISPATCH_WINDOW and entities.metric == "gmv":
             return {
                 "status": "not_supported",
@@ -373,6 +423,13 @@ class AgentNodes:
                 "trace": [_plan_trace("plan", f"LLM unavailable, using fixed plan: {error}", fixed)],
             }
         steps = decision.steps[:MAX_STEPS_PER_TURN]
+        if self.deps.import_profile and not steps and fixed:
+            return {
+                "mode": "fixed_plan",
+                "pending_steps": _steps_json(fixed),
+                "usage": _usage_update(tally),
+                "trace": [_plan_trace("plan", "The model returned no steps. Using the fixed plan.", fixed)],
+            }
         assessment = decision.assessment
         if intent == "root_cause":
             # The playbook's opening is not left to the model: code adds the comparisons (or, for a gap between states,
@@ -408,7 +465,20 @@ class AgentNodes:
             if len(new_calls) >= budget:
                 break
             seen.add(_call_key(step.tool, step.args))
-            call = execute_with_retries(self.deps.db_path, step.tool, step.args, step.why, self._injector(state, step))
+            profile = self.deps.import_profile
+            if profile and not import_analysis.allowed(step, profile):
+                call = ToolCall(
+                    tool=step.tool,
+                    args={},
+                    ok=False,
+                    error_code="import_capability",
+                    error_message="This tool input exceeds the imported dataset capabilities.",
+                    why=step.why,
+                )
+            else:
+                call = execute_with_retries(
+                    self.deps.db_path, step.tool, step.args, step.why, self._injector(state, step)
+                )
             call.uses_values_from = _values_from_earlier_results(step.args, state["question"], earlier + new_calls)
             new_calls.append(call)
         return {
@@ -463,6 +533,23 @@ class AgentNodes:
                 {"mode": "fixed_plan", "usage": _usage_update(tally)},
             )
         steps = [] if decision.done else decision.steps[:MAX_STEPS_PER_TURN]
+        if (
+            self.deps.import_profile
+            and not steps
+            and not any(
+                call.ok
+                and call.tool in {"compute_metric", "compare_periods", "explain_rate_change"}
+                and call.result
+                and not call.result.get("no_data")
+                for call in calls
+            )
+            and fixed
+        ):
+            return _continue_or_stop(
+                fixed,
+                "The model stopped without evidence. Using the fixed plan.",
+                {"mode": "fixed_plan", "usage": _usage_update(tally)},
+            )
         return _continue_or_stop(steps, decision.assessment, {"usage": _usage_update(tally)})
 
     def draft(self, state: AgentState) -> dict[str, Any]:
@@ -524,6 +611,13 @@ class AgentNodes:
     def verify(self, state: AgentState) -> dict[str, Any]:
         draft = Draft.model_validate(state["draft"])
         result = verify_draft(draft, _calls(state))
+        if self.deps.import_profile and state["draft_status"] == "answered" and state["intent"] != "definition":
+            tool_ids = {call.evidence_id for call in _calls(state) if call.ok and call.tool != "lookup_glossary"}
+            if not any(tool_ids.intersection(finding.evidence) for finding in draft.findings):
+                problem = Problem(
+                    location="findings", kind="citation", text="Missing analytical evidence for the answer."
+                )
+                result = result.model_copy(update={"passed": False, "problems": [*result.problems, problem]})
         text = " ".join([draft.summary, *(finding.claim for finding in draft.findings)])
         leaked = personal_data_in(text, allowed={address.lower() for address in state.get("share_to", [])})
         if leaked:
@@ -557,6 +651,7 @@ class AgentNodes:
             status=state["draft_status"],  # type: ignore[arg-type]
             summary=draft.summary,
             findings=draft.findings,
+            recommendations=_recommendations(calls) if verification.passed and self.deps.import_profile else [],
             citations=_citations(draft, calls),
             assumptions=_entities(state).assumptions,
             confidence=state["confidence"],
@@ -587,7 +682,10 @@ class AgentNodes:
             )
             return _with_action(response, action, {"node": "propose_action", "status": "not_sent"})
         args = _email_args(state, response)
-        if self.deps.data_window == DISPATCH_WINDOW:
+        if self.deps.import_profile:
+            args.subject = f"[Imported deliveries] {args.subject}"[:200]
+            args.body = f"Report from a workspace CSV import. Results cover the supplied rows.\n\n{args.body}"[:20_000]
+        elif self.deps.data_window == DISPATCH_WINDOW:
             args.subject = f"[Dispatch simulation] {args.subject}"[:200]
             args.body = f"Dispatch simulation using fictional orders.\n\n{args.body}"[:20_000]
         policy = self.deps.recipient_policy(args.to)
@@ -693,6 +791,7 @@ def _with_action(response: AgentResponse, action: Action, trace_entry: dict[str,
 def _email_args(state: AgentState, response: AgentResponse) -> SendEmailArgs:
     lines = [response.summary, ""]
     lines += [f"{index}. {finding.claim}" for index, finding in enumerate(response.findings, 1)]
+    lines += [f"Recommended next step: {item.claim}" for item in response.recommendations]
     lines += [
         "",
         f"Prepared by InsightPilot, request {response.request_id}. Every figure is traceable to a tool result.",
@@ -702,6 +801,29 @@ def _email_args(state: AgentState, response: AgentResponse) -> SendEmailArgs:
         subject=f"Delivery operations: {share_subject(state['question'])[:150]}",
         body="\n".join(lines),
     )
+
+
+def _recommendations(calls: Sequence[ToolCall]) -> list[Finding]:
+    for call in calls:
+        if call.tool != "explain_rate_change" or not call.ok or not call.result or not call.evidence_id:
+            continue
+        if call.result["metric"] != "late_delivery_rate" or (call.result["total"]["change"] or 0) <= 0:
+            continue
+        leaders = [
+            row for row in call.result["contributions"] if row["group"] != "all_other" and row["contribution"] > 0
+        ]
+        if leaders:
+            leader = max(leaders, key=lambda row: row["contribution"])["group"]
+            return [
+                Finding(
+                    claim=(
+                        f"Start the operational review with {leader}. "
+                        "Confirm the cause using dispatch or carrier records."
+                    ),
+                    evidence=[call.evidence_id],
+                )
+            ]
+    return []
 
 
 def _trace_entities(entities: Entities) -> dict[str, Any]:

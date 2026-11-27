@@ -34,7 +34,7 @@ MetricName = Literal[
     "freight_share",
     "late_hand_over_rate",
 ]
-GroupBy = Literal["customer_state", "seller", "seller_state", "month", "quarter", "lateness"]
+GroupBy = Literal["customer_state", "seller", "seller_state", "month", "quarter", "lateness", "destination", "category"]
 Unit = Literal["percent", "days", "score", "orders", "brl"]
 Grain = Literal["order", "order_seller"]
 
@@ -96,6 +96,8 @@ GROUP_EXPRESSIONS: dict[str, str] = {
     "seller_state": "seller_state",
     "month": "purchase_month",
     "quarter": "substr(purchase_date, 1, 4) || '-Q' || ((CAST(substr(purchase_date, 6, 2) AS INTEGER) + 2) / 3)",
+    "destination": "destination",
+    "category": "category",
     # Late against on-time orders, for questions such as "how do reviews differ when an order arrives late?"
     "lateness": "CASE WHEN is_late = 1 THEN 'late' WHEN is_late = 0 THEN 'on_time' ELSE 'not_delivered' END",
 }
@@ -147,6 +149,8 @@ class MetricFilters(BaseModel):
     customer_state: State | None = None
     seller_id: str | None = Field(default=None, pattern=SELLER_ID_PATTERN)
     seller_state: State | None = None
+    destination: str | None = Field(default=None, min_length=1, max_length=80)
+    category: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class MetricRequest(BaseModel):
@@ -244,7 +248,7 @@ def where_clause(filters: MetricFilters) -> tuple[str, list[str]]:
     """Filter SQL after the period. Values are always bound as parameters, never joined into the text."""
     clauses = ["purchase_date BETWEEN ? AND ?"]
     params: list[str] = []
-    for column in ("customer_state", "seller_id", "seller_state"):
+    for column in ("customer_state", "seller_id", "seller_state", "destination", "category"):
         value = getattr(filters, column)
         if value is not None:
             clauses.append(f"{column} = ?")

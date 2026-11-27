@@ -197,6 +197,7 @@ def test_private_inbox_delivery_requires_approval_and_retries_with_one_key(tmp_p
     payload = json.loads(attempts[-1].content)
     assert payload["to"] == [inbox.recipient] and payload["from"] == inbox.sender
     assert "fictional orders" in payload["text"]
+    assert "fictional orders" in payload["html"] and "<h1" in payload["html"]
     assert "[Dispatch simulation]" in payload["subject"]
     approval = client.get("/v1/approvals", headers=APPROVER).json()[0]
     assert approval["execution"]["channel"] == "inbox"

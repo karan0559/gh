@@ -100,6 +100,7 @@ _STAGE = re.compile(r"\bhand[\s-]?overs?\b|\btransit\b|\bcarrier\b|\bstage\b|\bw
 # the first real-data evaluation run on 21 Nov (kpi-07).
 _SHARE = re.compile(
     r"\b(?:e-?mail|send|forward|schedule|export)\b(?!\s+address)"
+    r"|\bsubmit(?:\s+(?:it|the report))?\s+for\s+approval\b"
     r"|(?<!freight\s)(?<!market\s)(?<!the\s)(?<!a\s)\bshare\b(?!\s+of\b)",
     re.I,
 )
@@ -144,6 +145,7 @@ class Entities(BaseModel):
     seller_ids: list[str] = Field(default_factory=list)
     emails: list[str] = Field(default_factory=list)
     group_by: GroupBy | None = None
+    upload_dimensions: list[Literal["destination", "category"]] | None = None
     comparison: Comparison | None = None
     stage: bool = Field(default=False, description="The question asks where time was lost: hand-over or transit.")
     min_delivered: int | None = None
@@ -408,7 +410,8 @@ def merge_classification(entities: Entities, classification: Classification) -> 
     return entities.model_copy(
         update={
             "metric": entities.metric or classification.metric,
-            "states": entities.states or ([classification.state] if classification.state else []),
+            "states": entities.states
+            or ([classification.state] if classification.state and entities.upload_dimensions is None else []),
             "group_by": entities.group_by or classification.group_by,
             "comparison": entities.comparison or classification.comparison,
         }

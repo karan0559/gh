@@ -24,6 +24,7 @@ const METRICS = {
   freight_share: "Freight share", late_hand_over_rate: "Late hand-over rate",
 };
 const GROUPS = {
+  destination: "destination", category: "category",
   customer_state: "customer state", seller: "seller", seller_state: "seller state", month: "month", quarter: "quarter",
   lateness: "delivery outcome",
 };
@@ -38,6 +39,8 @@ const auth = { role: "analyst", keys: null, visitor: false, canVisit: false, sig
 const config = { providerLabel: "", llm: false };
 let activeDataset = "dispatch";
 let lastDataset = activeDataset;
+let importedDataset = null;
+let followUpTo = null;
 let reportInbox = null;
 let current = null;      // the finished run being shown
 let currentJob = null;   // the request being shown, for refreshing a pending approval
@@ -276,9 +279,10 @@ async function loadConfig() {
     if (data.demo_role) {
       auth.visitor = true;
       setRole(data.demo_role);
-    } else if (activeDataset !== "upload") {
+    } else if (!["upload", "uploaded"].includes(activeDataset)) {
       await offerAccess();
     }
+    notifyImport();
   } catch (error) {
     const box = clear($("examples"));
     box.append(errorAlert(error, () => loadConfig()));
@@ -287,12 +291,16 @@ async function loadConfig() {
 
 function setDataset(value) {
   const upload = value === "upload";
-  if (!config.datasets && !upload) return;
-  activeDataset = upload ? "upload" : value === "historical" || !config.datasets.dispatch ? "historical" : "dispatch";
+  const imported = value === "uploaded";
+  if (!config.datasets && !upload && !imported) return;
+  const next = upload || imported ? value : value === "historical" || !config.datasets.dispatch ? "historical" : "dispatch";
+  if (next !== activeDataset) clearFollowUp();
+  activeDataset = next;
   $("dataset-select").value = activeDataset;
-  $("agent-workbench").hidden = upload;
+  $("agent-workbench").hidden = upload || (imported && !importedDataset);
   $("upload-workbench").hidden = !upload;
-  $("dataset-window").hidden = upload;
+  $("import-workbench").hidden = !imported;
+  $("dataset-window").hidden = upload || (imported && !importedDataset);
   $("use-llm").disabled = upload || auth.visitor || !config.llm;
   $("analysis-intro").textContent = upload
     ? "See delivery counts, late rates, and a breakdown by destination from your own data."
@@ -303,6 +311,11 @@ function setDataset(value) {
     $("dataset-name").textContent = "Your delivery data";
     source.textContent = "Clear the data or close the tab to remove the results.";
     source.hidden = false;
+    return;
+  }
+  if (imported) {
+    displayImportedDataset();
+    notifyImport();
     return;
   }
   const data = config.datasets[activeDataset];
@@ -324,6 +337,44 @@ function setDataset(value) {
     ? "e.g. Why did late deliveries to Pune increase in October 2026?"
     : "e.g. Which states had the most late deliveries in Q1 2018?";
   renderExamples(data.examples);
+}
+
+function notifyImport() {
+  if (activeDataset === "uploaded") document.dispatchEvent(new Event("import-dataset-view"));
+}
+
+function selectImportedDataset(dataset) {
+  if (dataset?.dataset_id !== importedDataset?.dataset_id) {
+    clearFollowUp();
+    if (activeDataset === "uploaded") { $("run").hidden = true; $("welcome").hidden = false; }
+  }
+  importedDataset = dataset;
+  if (activeDataset === "uploaded") displayImportedDataset();
+}
+
+function displayImportedDataset() {
+  const profile = importedDataset?.profile;
+  $("agent-workbench").hidden = !profile;
+  $("dataset-window").hidden = !profile;
+  $("dataset-name").textContent = importedDataset?.name || "Workspace CSV imports";
+  const source = clear($("dataset-source"));
+  source.textContent = profile
+    ? `${count(profile.orders)} orders · periods use ${profile.cohort.replaceAll("_", " ")}.`
+    : "Save or select a dataset to investigate its deliveries.";
+  source.hidden = false;
+  if (!profile) return;
+  $("data-range").textContent = `${profile.first} to ${profile.last}`;
+  $("question").placeholder = "e.g. Why did delivery performance change last month?";
+  renderExamples([
+    { group: "Root cause", question: "Why did delivery performance change last month?" },
+    { group: "Metrics", question: "Show the monthly delivery performance trend." },
+    ...(profile.dimensions || []).map((dimension) => ({ group: "Breakdown", question: `Show the late-delivery rate by ${dimension}.` })),
+  ]);
+}
+
+function clearFollowUp() {
+  followUpTo = null;
+  $("follow-up-state").hidden = true;
 }
 
 function syncAnalysisControls() {
@@ -348,8 +399,8 @@ async function prepareReport() {
   if (!auth.signedIn && !await offerAccess()) return;
   await refreshInbox();
   const recipient = reportInbox || "ops-leads@marketplace.example";
-  const period = activeDataset === "dispatch" ? "October 2026" : "Q1 2018";
-  $("question").value = `Email the ${period} late-delivery report to ${recipient}.`;
+  const period = { dispatch: "October 2026 ", historical: "Q1 2018 " }[activeDataset] || "";
+  $("question").value = `Email the ${period}late-delivery report to ${recipient}.`;
   autosize();
   await submit();
 }
@@ -398,7 +449,7 @@ function autosize() {
 async function submit(event) {
   if (event) event.preventDefault();
   const question = $("question").value.trim();
-  if (activeDataset === "upload" || question.length < 3 || $("ask-button").disabled) return;
+  if (activeDataset === "upload" || (activeDataset === "uploaded" && !importedDataset) || question.length < 3 || $("ask-button").disabled) return;
   if (!auth.signedIn && !await offerAccess()) return;
   lastQuestion = question;
   lastDataset = activeDataset;
@@ -407,8 +458,12 @@ async function submit(event) {
   try {
     const accepted = await api("/v1/requests", {
       method: "POST",
-      body: JSON.stringify({ question, use_llm: $("use-llm").checked, dataset: activeDataset }),
+      body: JSON.stringify({ question, use_llm: $("use-llm").checked, dataset: activeDataset,
+        ...(activeDataset === "uploaded" && { dataset_id: importedDataset.dataset_id }),
+        ...(followUpTo && { follow_up_to: followUpTo }),
+      }),
     });
+    clearFollowUp();
     poll(accepted.request_id);
   } catch (error) {
     finishWithError(error);
@@ -434,6 +489,7 @@ function startRunView(question) {
   for (const id of ["tab-findings", "tab-trace", "tab-tools"]) { clear($(id)); $(id).hidden = true; }
   $("ask-button").disabled = true;
   $("dataset-select").disabled = true;
+  $("saved-dataset").disabled = true;
   $("prepare-report").disabled = true;
   $("ask-button").textContent = "Working…";
   $("progress-sub").textContent = "Starting.";
@@ -477,6 +533,7 @@ function stopWorking() {
   $("progress").hidden = true;
   $("ask-button").disabled = false;
   $("dataset-select").disabled = false;
+  $("saved-dataset").disabled = false;
   $("prepare-report").disabled = false;
   $("ask-button").textContent = "Run analysis";
 }
@@ -496,6 +553,7 @@ function finish(job) {
   current.elapsed = job.elapsed_seconds;
   current.request_id = job.request_id;
   current.dataset = job.dataset;
+  current.dataset_id = job.dataset_id;
   $("run-question").textContent = job.question;
   addHistory(job.question, current.response, current);
   renderRun(current);
@@ -573,6 +631,7 @@ function fallbackReason(run) {
 
 function renderRun(run) {
   const response = run.response;
+  $("follow-up").hidden = !run.request_id || !["answered", "needs_clarification"].includes(response.status);
   $("answer").hidden = false;
   $("tabs").hidden = false;
   renderMeta(response, run);
@@ -580,6 +639,17 @@ function renderRun(run) {
   $("summary").textContent = response.summary;
   $("summary").hidden = response.status === "needs_clarification" && !!response.clarifying_question;
   renderComparison(response, run.tool_calls);
+  const recommendations = clear($("recommendations"));
+  recommendations.hidden = !(response.recommendations || []).length;
+  if (!recommendations.hidden) {
+    recommendations.append(el("h3", { text: "Recommended next steps" }));
+    for (const item of response.recommendations) {
+      const evidence = el("div", {});
+      evidence.append(...item.evidence.map((id) => evidenceToggle(id, evidence)));
+      recommendations.append(el("p", { text: item.claim }), evidence);
+    }
+  }
+  $("print-report").hidden = $("download-report").hidden = response.status !== "answered" || response.needs_human_review;
   const assumptions = clear($("assumptions"));
   assumptions.hidden = !response.assumptions.length;
   if (response.assumptions.length) {
@@ -597,11 +667,15 @@ function renderComparison(response, calls) {
   const panel = clear($("answer-comparison"));
   panel.hidden = true;
   if (response.status !== "answered" || response.needs_human_review) return;
-  if (!["comparison", "root_cause"].includes(response.intent)) return;
   const cited = new Set(response.findings.flatMap((finding) => finding.evidence));
   const comparison = calls.find((call) => call.ok && call.tool === "compare_periods" &&
     call.result?.unit === "percent" && cited.has(call.evidence_id));
-  if (!comparison) return;
+  if (!comparison) {
+    const grouped = calls.find((call) => call.ok && call.tool === "compute_metric" && cited.has(call.evidence_id) &&
+      ["month", "quarter", "destination", "category"].includes(call.result?.group_by));
+    if (grouped) renderGroupedChart(panel, grouped);
+    return;
+  }
   const result = comparison.result;
   const values = [result.total.value_a, result.total.value_b];
   if (!values.every((value) => Number.isFinite(value) && value >= 0 && value <= 100)) return;
@@ -626,12 +700,72 @@ function renderComparison(response, calls) {
   panel.hidden = false;
 }
 
+function renderGroupedChart(panel, call) {
+  const data = call.result;
+  const valid = data.rows.filter((row) => Number.isFinite(row.value) && row.value >= 0);
+  const rows = ["month", "quarter"].includes(data.group_by) ? valid.slice(-12) : valid.slice(0, 12);
+  if (rows.length < 2) return;
+  const axisMax = data.unit === "percent" ? 100 : Math.max(1, ...rows.map((row) => row.value));
+  const evidence = el("div", {});
+  evidence.prepend(evidenceToggle(call.evidence_id, evidence));
+  panel.append(el("figure", { className: "comparison" }, [
+    el("figcaption", {}, [el("strong", { text: `${METRICS[data.metric] || data.metric} by ${GROUPS[data.group_by]}` }),
+      el("span", { className: "muted label", text: `Scale 0 to ${valueText(axisMax, data.unit)}` })]),
+    ...rows.map((row) => el("div", { className: "comparison-row grouped-row" }, [
+      el("span", { text: row.group }), el("meter", { attrs: { min: "0", max: String(axisMax), value: String(row.value), "aria-hidden": "true" } }),
+      el("span", { className: "num", text: valueText(row.value, data.unit) }),
+    ])),
+    evidence,
+  ]));
+  panel.hidden = false;
+}
+
+function downloadReport(run) {
+  const response = run?.response;
+  if (!response || response.status !== "answered" || response.needs_human_review) return;
+  const rows = [
+    ["Section", "Text", "Evidence"], ["Dataset", run.dataset || "", run.dataset_id || ""],
+    ["Question", response.question, ""], ["Summary", response.summary, ""],
+    ...response.findings.map((item) => ["Finding", item.claim, item.evidence.join("; ")]),
+    ...(response.recommendations || []).map((item) => ["Recommendation", item.claim, item.evidence.join("; ")]),
+    ...response.assumptions.map((item) => ["Assumption", item, ""]),
+    ...response.actions.map((action) => ["Approval status", action.status, action.approval_id || ""]),
+  ];
+  const cited = new Set(response.findings.flatMap((item) => item.evidence));
+  for (const call of run.tool_calls) {
+    if (!call.ok || !cited.has(call.evidence_id)) continue;
+    const { period, period_a, period_b, total, rows: groups, unit } = call.result;
+    if (call.tool === "compare_periods") {
+      rows.push(["Period result", `${periodLabel(period_a)}: ${valueText(total.value_a, unit)}`, call.evidence_id],
+        ["Period result", `${periodLabel(period_b)}: ${valueText(total.value_b, unit)}`, call.evidence_id]);
+    } else if (call.tool === "compute_metric") {
+      rows.push(["Period result", `${periodLabel(period)}: ${valueText(total.value, unit)}`, call.evidence_id]);
+      for (const group of groups.slice(0, 12)) {
+        rows.push(["Group result", `${group.group}: ${valueText(group.value, unit)}`, call.evidence_id]);
+      }
+    } else if (call.tool === "explain_rate_change") {
+      for (const group of call.result.contributions.slice(0, 12)) {
+        rows.push(["Contribution", `${group.group}: ${fixed(group.contribution, 3)} pp`, call.evidence_id]);
+      }
+    }
+  }
+  const csv = rows.map((row) => row.map((value) => {
+    let text = String(value || "");
+    if (/^\s*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = `'${text}`;
+    return `"${text.replaceAll('"', '""')}"`;
+  }).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+  const link = el("a", { attrs: { href: url, download: `insightpilot-${response.request_id}.csv` } });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function renderMeta(response, run) {
   const meta = clear($("run-meta"));
   const tokens = response.usage.prompt_tokens + response.usage.completion_tokens;
   const answeredBy = response.mode === "llm" ? `LLM (${config.providerLabel || "configured provider"})` : "fixed analysis plan";
   const parts = [
-    run.dataset === "dispatch" ? "Dispatch simulation" : "Historical Olist orders",
+    { dispatch: "Dispatch simulation", uploaded: "Workspace CSV import", historical: "Historical Olist orders" }[run.dataset] || "Delivery analysis",
     `Answered by ${answeredBy}`,
     `${run.elapsed ?? "—"} s`,
     `${run.tool_calls.length} ${run.tool_calls.length === 1 ? "query" : "queries"}`,
@@ -1037,11 +1171,22 @@ function addHistory(question, response, run) {
 
 document.addEventListener("DOMContentLoaded", () => {
   const params = new URLSearchParams(window.location.search);
-  if (params.get("dataset") === "upload") setDataset("upload");
+  if (["upload", "uploaded"].includes(params.get("dataset"))) setDataset(params.get("dataset"));
   $("dataset-select").addEventListener("change", ({ target }) => {
     setDataset(target.value);
-    if (activeDataset !== "upload") store("insightpilot-dataset", activeDataset);
+    if (["historical", "dispatch"].includes(activeDataset)) store("insightpilot-dataset", activeDataset);
   });
+  $("follow-up").addEventListener("click", () => {
+    if (!current || activeDataset !== current.dataset || (activeDataset === "uploaded" && importedDataset?.dataset_id !== current.dataset_id)) return;
+    followUpTo = current.request_id;
+    $("follow-up-state").hidden = false;
+    $("question").value = "";
+    autosize();
+    $("question").focus();
+  });
+  $("cancel-follow-up").addEventListener("click", clearFollowUp);
+  $("print-report").addEventListener("click", () => { setTab("findings"); window.print(); });
+  $("download-report").addEventListener("click", () => downloadReport(current));
   $("prepare-report").addEventListener("click", prepareReport);
   const saved = recall("insightpilot-theme");
   setTheme(saved === "dark" ? "dark" : "light");
@@ -1206,6 +1351,7 @@ function setRole(role) {
   for (const node of document.querySelectorAll(".segmented button")) node.setAttribute("aria-pressed", String(node.dataset.role === auth.role));
   if (current) renderActions(current.response);
   refreshInbox();
+  notifyImport();
   refreshPendingCount();
   const active = document.querySelector('.nav-link[aria-current="page"]');
   if (active && active.dataset.view !== "ask") showView(active.dataset.view);
@@ -1221,7 +1367,7 @@ function watchApproval(requestId) {
     try {
       const job = await api(`/v1/requests/${encodeURIComponent(requestId)}`);
       if (job.result) {
-        current = { ...job.result, elapsed: job.elapsed_seconds, request_id: job.request_id, dataset: job.dataset };
+        current = { ...job.result, elapsed: job.elapsed_seconds, request_id: job.request_id, dataset: job.dataset, dataset_id: job.dataset_id };
         if (job.status === "done") { renderRun(current); refreshPendingCount(); return; }
       }
       if (job.status !== "error") watchApproval(requestId);

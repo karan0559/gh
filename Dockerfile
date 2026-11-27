@@ -51,9 +51,9 @@ WORKDIR /app
 
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build /build/data/olist.db data/olist.db
-COPY data/__init__.py data/dispatch_scenario.py data/olist_fixture.py data/
+COPY data/__init__.py data/dispatch_scenario.py data/imports.py data/olist_fixture.py data/
 COPY data/glossary/ data/glossary/
-COPY scripts/__init__.py scripts/load_real_data.py scripts/derive_real_data.py scripts/
+COPY scripts/__init__.py scripts/check_monitor.py scripts/load_real_data.py scripts/derive_real_data.py scripts/
 COPY tools/ tools/
 COPY agent/ agent/
 COPY api/ api/

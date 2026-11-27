@@ -45,6 +45,8 @@ GROUP_LABELS = {
     "month": "month",
     "quarter": "quarter",
     "lateness": "delivery outcome",
+    "destination": "destination",
+    "category": "category",
 }
 CAVEAT = (
     "These results show where and when lateness differs, not why: the data does not record causes such as carrier "
@@ -104,6 +106,12 @@ def first_steps(intent: str, entities: Entities, question: str) -> list[PlannedS
         }
         if group_by:
             args["group_by"] = group_by
+        if entities.upload_dimensions is not None and group_by:
+            overall = {key: value for key, value in args.items() if key != "group_by"}
+            return [
+                PlannedStep(tool="compare_periods", args=overall, why="Compare the overall periods."),
+                PlannedStep(tool="compare_periods", args=args, why="Compare each group."),
+            ]
         return [PlannedStep(tool="compare_periods", args=args, why="Compare the two periods.")]
     return _root_cause_opening(entities)
 
@@ -183,6 +191,25 @@ def _root_cause_opening(entities: Entities) -> list[PlannedStep]:
             )
         )
     pair = {"period_a": _period_arg(baseline), "period_b": _period_arg(target), "filters": filters}
+    if entities.upload_dimensions is not None:
+        for upload_dimension in entities.upload_dimensions:
+            if _is_rate(metric):
+                steps.append(
+                    PlannedStep(
+                        tool="explain_rate_change",
+                        args={"metric": metric, **pair, "dimension": upload_dimension},
+                        why=f"Measure each {upload_dimension}'s contribution to the change.",
+                    )
+                )
+            else:
+                steps.append(
+                    PlannedStep(
+                        tool="compare_periods",
+                        args={"metric": metric, **pair, "group_by": upload_dimension},
+                        why=f"Compare results by {upload_dimension}.",
+                    )
+                )
+        return steps
     if not _is_rate(metric):
         steps.append(
             PlannedStep(
@@ -217,6 +244,13 @@ def playbook_comparisons(entities: Entities) -> list[PlannedStep]:
 
 def next_steps(intent: str, entities: Entities, calls: Sequence[ToolCall]) -> list[PlannedStep]:
     """Finish the playbook: any opening step that has not run yet. When an LLM stops partway, code completes it."""
+    if entities.upload_dimensions is not None and intent != "root_cause":
+        return [
+            step
+            for step in first_steps(intent, entities, "")
+            if not _covered(step, calls)
+            and all(_step_key(call.tool, call.args) != _step_key(step.tool, step.args) for call in calls)
+        ]
     if intent != "root_cause" or entities.target is None:
         return []
     opening = _state_gap_steps(entities) if is_state_gap(intent, entities) else None
@@ -660,5 +694,23 @@ def template_draft(intent: str, entities: Entities, calls: Sequence[ToolCall]) -
     if intent == "kpi_lookup":
         return _kpi_draft(entities, calls)
     if intent == "comparison":
-        return _comparison_draft(entities, calls)
+        draft = _comparison_draft(entities, calls)
+        if draft and entities.upload_dimensions is not None:
+            for call in calls:
+                if call.tool != "compare_periods" or not call.ok or not call.result or not call.evidence_id:
+                    continue
+                group_by, rows, metric = (call.result[key] for key in ("group_by", "rows", "metric"))
+                if group_by and rows:
+                    changes = "; ".join(
+                        f"{row['group']} {change_text(metric, row['change'])}"
+                        for row in rows[:TOP_ROWS]
+                        if row["change"] is not None
+                    )
+                    if changes:
+                        draft.findings.append(
+                            Finding(
+                                claim=f"Changes by {GROUP_LABELS[group_by]}: {changes}.", evidence=[call.evidence_id]
+                            )
+                        )
+        return draft
     return _root_cause_draft(entities, calls)

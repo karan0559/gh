@@ -89,6 +89,7 @@ class AgentResponse(BaseModel):
     summary: str
     findings: list[Finding] = Field(default_factory=list)
     actions: list[Action] = Field(default_factory=list)
+    recommendations: list[Finding] = Field(default_factory=list)
     citations: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     clarifying_question: str | None = None

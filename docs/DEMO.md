@@ -1,5 +1,32 @@
 # InsightPilot demo script (about 6 minutes)
 
+## Incedo evaluator walkthrough
+
+Use the local build for the CSV and monitoring steps until the new release is on Render. Start it with
+`python -m api` after preparing the database, or use the fixture image for a demo without a Kaggle account.
+Open the [local workspace import](http://127.0.0.1:8000/?dataset=uploaded). [Local setup](../README.md#run-it)
+
+1. **Introduce the business problem (30 seconds).** “A delivery manager wants to know which part of the network to
+   investigate after late shipments increase. InsightPilot finds the change, shows the evidence, and asks before
+   releasing the report.” Show the Bengaluru scenario as a guided example or start from the manager's file.
+2. **Import the file (1 minute).** Choose **Start as analyst** and download the example CSV. Upload it and select
+   **Preview mapping**. Show how `Tracking Number`, `Delivery Due`, and `Actual Delivery Date` map to the required
+   roles. Point out the missing delivery date and the normalized preview. Save the dataset.
+3. **Investigate (90 seconds).** Ask “Why did shipment performance decline last month?” Show the pipeline from
+   interpretation and knowledge retrieval to queries, reflection and verification. The late rate was 25% in
+   September and 75% in October. Open the destination or category evidence and the recommendation. Explain that
+   the breakdown shows where the change came from and a dispatch record is needed to establish the cause. Point to
+   the **fixed analysis plan** label. A configured private run can use the LLM and displays its mode separately.
+4. **Follow up and export (45 seconds).** Select **Ask a follow-up** and enter “And by category?” The question keeps
+   the October context. Show the chart and export the verified CSV or save the printable report as PDF.
+5. **Approve and trace (90 seconds).** Prepare a report for `ops@marketplace.example`. Show the pending approval and
+   empty outbox. Switch to **Approver**, review the recipient and evidence, approve, and open **Audit log → Demo
+   outbox**. Show one message and the approval decision. The demo delivers to the app's outbox.
+6. **Close with reliability (45 seconds).** Show the evaluation table and explain the injected-fault case that
+   returned no data after retries. Optionally run the [monitor command](RUNBOOK.md#check-delivery-exceptions) to
+   show the same approval flow starting from a threshold breach. Demonstrate saved decisions across restarts using
+   the local volume. The free hosted service can discard this state.
+
 ## Public walkthrough
 
 1. Open the [Bengaluru dispatch simulation](https://insightpilot-wory.onrender.com/scenario). Run Pune, then Delhi.
