@@ -13,8 +13,8 @@ remains available. The `X-Request-ID` response header ties requests to JSON logs
 2. Check that `GET /ready` returns 200 and open `/scenario` to confirm the Bengaluru investigation. Open
    `/?dataset=uploaded` and complete the example import to verify this release. `/v1/config` lists the simulation and
    historical date ranges and reports whether a model is configured.
-3. Run `python -m eval.smoke --base <url>` with `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` configured. Add
-   `--llm` to also exercise a live-model response. This test creates requests, approval records and a mock email.
+3. Run `python -m eval.smoke --base <url>` with `SMOKE_ANALYST_KEY` and `SMOKE_APPROVER_KEY` in the environment.
+   The optional `--llm` flag also needs `SMOKE_EVALUATOR_KEY` from the configured evaluator workspace. The smoke test creates requests, approvals, and a mock email. [Capped evaluation and release gate](FINAL_VERIFICATION.md#manual-steps)
 
 The existing free service can discard its filesystem on restart or scale-down. Persistent disks are unavailable for
 free web services. Free PostgreSQL expires after 30 days. For this assignment use the Docker Compose volume to retain

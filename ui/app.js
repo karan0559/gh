@@ -35,7 +35,7 @@ const EVENTS = {
 };
 
 const $ = (id) => document.getElementById(id);
-const auth = { role: "analyst", keys: null, visitor: false, canVisit: false, signedIn: false };
+const auth = { role: "analyst", keys: null, visitor: false, evaluator: false, canVisit: false, signedIn: false };
 const config = { providerLabel: "", llm: false };
 let activeDataset = "dispatch";
 let lastDataset = activeDataset;
@@ -215,7 +215,7 @@ function errorAlert(error, retry) {
       "This page checks the server every 10 seconds; the status at the top turns green when it is back.",
     ], actions);
   }
-  if (error.status === 429) return alertBox("warning", "Too many requests", [error.message, "Wait a minute, then try again."], actions);
+  if (error.status === 429) return alertBox("warning", "Analysis unavailable", [error.message], actions);
   if (error.status === 401) return alertBox("warning", "Choose access to continue", [error.message]);
   if (error.status === 503) return alertBox("danger", "The service is not ready", [error.message], actions);
   if (error.status === "run") {
@@ -233,7 +233,7 @@ function setService(state) {
   box.dataset.state = state;
   // The word stays visible at every width, so the state never depends on the dot's colour alone.
   const word = state === "down" ? "Server unreachable" : state === "ok" ? "Connected" : "Connecting";
-  const detail = state === "ok" ? ` · ${auth.visitor ? "demo workspace" : config.llm ? config.providerLabel : "fixed plan only"}` : "";
+  const detail = state === "ok" ? ` · ${auth.visitor ? "demo workspace" : auth.evaluator && config.llm ? config.providerLabel : "fixed plan only"}` : "";
   $("service-text").replaceChildren(document.createTextNode(word), el("span", { className: "status-detail", text: detail }));
 }
 
@@ -301,7 +301,7 @@ function setDataset(value) {
   $("upload-workbench").hidden = !upload;
   $("import-workbench").hidden = !imported;
   $("dataset-window").hidden = upload || (imported && !importedDataset);
-  $("use-llm").disabled = upload || auth.visitor || !config.llm;
+  $("use-llm").disabled = upload || !auth.evaluator || !config.llm;
   $("analysis-title").textContent = upload ? "CSV analysis" : "Delivery analysis";
   $("analysis-intro").textContent = upload
     ? "See sales or delivery trends from your own data, right in your browser."
@@ -324,7 +324,7 @@ function setDataset(value) {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   $("data-range").textContent = `${date.format(new Date(data.data_range.start))} – ${date.format(new Date(data.data_range.end))}`;
   if (activeDataset === "dispatch") {
-    source.textContent = "Fictional shipment records for Pune, Delhi and Hyderabad. Dates follow the simulation clock.";
+    source.textContent = "Fictional shipments from Bengaluru to Pune, Delhi, and Hyderabad. Dates follow the simulation clock.";
   } else if (data.data_source?.url?.startsWith("https://www.kaggle.com/")) {
     source.append(
       el("a", { text: "Olist on Kaggle", title: data.data_source.name, attrs: { href: data.data_source.url } }),
@@ -360,7 +360,7 @@ function displayImportedDataset() {
   $("dataset-name").textContent = importedDataset?.name || "Workspace CSV imports";
   const source = clear($("dataset-source"));
   source.textContent = profile
-    ? `${count(profile.orders)} orders · periods use ${profile.cohort.replaceAll("_", " ")}.`
+    ? `Uploaded delivery CSV · ${count(profile.orders)} orders · periods use ${profile.cohort.replaceAll("_", " ")}.`
     : "Save or select a dataset to investigate its deliveries.";
   source.hidden = false;
   if (!profile) return;
@@ -767,7 +767,7 @@ function renderMeta(response, run) {
   const tokens = response.usage.prompt_tokens + response.usage.completion_tokens;
   const answeredBy = response.mode === "llm" ? `LLM (${config.providerLabel || "configured provider"})` : "fixed analysis plan";
   const parts = [
-    { dispatch: "Dispatch simulation", uploaded: "Workspace CSV import", historical: "Historical Olist orders" }[run.dataset] || "Delivery analysis",
+    { dispatch: "Fictional dispatch simulation", uploaded: "Uploaded delivery CSV", historical: "Historical Olist orders" }[run.dataset] || "Delivery analysis",
     `Answered by ${answeredBy}`,
     `${run.elapsed ?? "—"} s`,
     `${run.tool_calls.length} ${run.tool_calls.length === 1 ? "query" : "queries"}`,
@@ -1239,6 +1239,7 @@ function sessionKey() {
 }
 
 function forgetKey() {
+  auth.evaluator = false;
   try { sessionStorage.removeItem("insightpilot-key"); } catch (_) { /* blocked */ }
 }
 
@@ -1247,7 +1248,10 @@ async function login(key) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
   });
   if (!response.ok) return null;
-  return (await response.json()).role;
+  const access = await response.json();
+  auth.evaluator = access.evaluator === true;
+  auth.visitor = false;
+  return access.role;
 }
 
 async function joinDemo(role) {
@@ -1298,7 +1302,7 @@ async function offerAccess() {
   return await askForKey() || await offerAccess();
 }
 
-function askForKey(message = "Enter your InsightPilot API key (analyst or approver).") {
+function askForKey(message = "Enter your InsightPilot analyst, approver, or evaluator key.") {
   const dialog = $("key-dialog");
   $("key-message").textContent = message;
   $("key-error").hidden = true;
@@ -1347,8 +1351,9 @@ function setRole(role) {
     accessButton.textContent = auth.visitor ? "Exit demo" : "Switch access";
   }
   const llm = $("use-llm");
-  llm.disabled = activeDataset === "upload" || auth.visitor || !config.llm;
-  if (auth.visitor || !config.llm) llm.checked = false;
+  llm.disabled = activeDataset === "upload" || !auth.evaluator || !config.llm;
+  if (!auth.evaluator || !config.llm) llm.checked = false;
+  $("prepare-report").hidden = auth.evaluator;
   setService("ok");
   for (const node of document.querySelectorAll(".segmented button")) node.setAttribute("aria-pressed", String(node.dataset.role === auth.role));
   if (current) renderActions(current.response);

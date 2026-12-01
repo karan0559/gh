@@ -155,6 +155,19 @@ def test_dispatch_scenarios_execute_and_verify_against_synthetic_orders(tmp_path
     assert client.get("/v1/demo/dispatch", params={"state": "BA"}).status_code == 422
 
 
+def test_dispatch_distinguishes_bengaluru_from_its_destinations(client):
+    accepted = client.post(
+        "/v1/requests",
+        json={"question": "What was the late-delivery rate to Bengaluru in October 2026?", "dataset": "dispatch"},
+        headers=ANALYST,
+    )
+    assert accepted.status_code == 202
+    result = wait_for(client, accepted.json()["request_id"])["result"]
+    assert result["response"]["status"] == "needs_clarification"
+    assert result["response"]["clarifying_question"] == "Should I analyze Pune, Delhi, or Hyderabad?"
+    assert result["tool_calls"] == []
+
+
 def test_private_inbox_delivery_requires_approval_and_retries_with_one_key(tmp_path, olist_db_path):
     inbox = InboxDelivery(
         api_key=SecretStr("test-provider-key"), sender="reports@example.net", recipient="ops@example.net"

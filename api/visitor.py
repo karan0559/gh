@@ -21,6 +21,7 @@ _FORMAT = re.compile(r"v1\.([0-9a-f]{32})\.(analyst|approver)\.([0-9]{1,12})\.([
 class Access:
     role: Role
     demo_id: str | None = None
+    evaluator: bool = False
 
 
 class DemoSessions:

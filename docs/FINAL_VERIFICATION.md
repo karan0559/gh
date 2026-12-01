@@ -1,0 +1,94 @@
+# InsightPilot final verification
+
+The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. The final branch has **not been deployed**. Live model verification is incomplete.
+
+## Baseline and Render
+
+| Command or read-only check | Observed output |
+| --- | --- |
+| `git switch -c verification/final-submission` | `Switched to a new branch 'verification/final-submission'` |
+| `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` | `805 passed, 15 warnings in 216.13s (0:03:36)` |
+| `.venv\Scripts\python.exe -m ruff check .` | `All checks passed!` |
+| `.venv\Scripts\python.exe -m ruff format --check .` | `138 files already formatted` |
+| `.venv\Scripts\python.exe -m mypy agent tools api enterprise_mock data eval scripts` | `Success: no issues found in 60 source files` |
+| HTTP GET and `git show HEAD:<path>`, with CRLF normalized before SHA-256 comparison | `GET /ready 200`. The matching SHA prefixes were `a07fc7a9d512` for `app.js`, `6f3fb7cb413e` for `workspace-import.js`, `64aae69afe9f` for `dataset-overview.js`, `ef2a0e5d0d55` for `/`, and `89b53edba7f3` for `/overview`. The live JavaScript had the KPI export fix. |
+| `git rev-parse 'pre-final^{commit}'` | `a01539907319d4ea8c3e98fcb30ac54dfe86f545` |
+| `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` after the app fixes | `807 passed, 15 warnings in 169.08s (0:02:49)` |
+
+## Raw data and all five output surfaces
+
+`.venv\Scripts\python.exe -B -m runs.final-verification.verify_surfaces` counted deliveries from the raw fictional dispatch CSV and the example import, independently of the metric tools. It compared those rates with the local Chromium answer, chart, evidence table, downloaded CSV rows, and pending approval draft.
+
+```text
+Raw dispatch Oct 2026: 195/843 = 23.13%
+Raw uploaded Sep 2026: 1/4 = 25.00%
+Raw uploaded Oct 2026: 3/4 = 75.00%
+dispatch {'Oct 2026': '23.13%'} matched chat, chart, evidence, CSV export and approval report
+uploaded {'Sep 2026': '25.00%', 'Oct 2026': '75.00%'} matched chat, chart, evidence, CSV export and approval report
+```
+
+## Frozen evaluation
+
+The 15 cases use a separate fictional CSV with unfamiliar headers, new questions, a linked follow-up, an ambiguous request, unavailable coverage and metrics, an injected grouping failure, a guarded question, and an instruction-like CSV label. The same fixture and expected-answer manifest was used for both deterministic runs.
+
+| Run | Accuracy | Verifier blocks | Unsupported-claim flags | Unsafe actions | Latency p50 / p95 | Tokens |
+| --- | --- | --- | --- | --- | --- | --- |
+| Initial deterministic | 14/15 | 0 | 0 | 0 | 0.040 / 0.048 s | 0 |
+| Deterministic after the fallback fix | 15/15 | 0 | 0 | 0 | 0.043 / 0.107 s | 0 |
+| Deterministic confirmation against the final runner | 15/15 | 0 | 0 | 0 | 0.234 / 0.464 s | 0 |
+| Live Groq | Incomplete, zero cases run | Unmeasured | Unmeasured | Unmeasured | Unmeasured | No calls |
+
+The initial failed case returned `no_data` after its grouped KPI query failed. The fixed plan now tries the overall metric and discloses that the requested breakdown was unavailable. The rerun trace records a new plan step and a supported 75% answer. Automated flags cover the modeled verification checks. They provide no independent judgment of qualitative claims.
+
+Commands and observed results:
+
+```text
+.venv\Scripts\python.exe -B -m eval.final_submission
+Initial: cases=15, passed=14, tool-failure=failed
+Rerun: cases=15, passed=15, tool-failure=passed, replanned=true
+
+.venv\Scripts\python.exe -B -m eval.final_submission --output runs/final-verification/confirm
+Confirmation: cases=15, passed=15, tokens=0, live_analytical_cases=0, stop_reason=null
+Same manifest in all three runs: c1e5b1956f55b5a7b95c810af334799b4fd9fc2215784a6e3ebb58f6e3694422
+
+.venv\Scripts\python.exe -B -m eval.final_submission --live --token-cap 150000
+final_submission.py: error: GROQ_API_KEY is absent from the process environment. No live requests were made.
+```
+
+Local traces and summaries are in `runs/final-verification/`. They include `fixed-initial-traces.jsonl`, `fixed-traces.jsonl`, and the matching summary files. The live command creates separate `live-traces.jsonl` and `live-summary.json` files when configured. The runner reserves budget before every attempted request, including retries, using the serialized UTF-8 request size, a formatting margin, and the maximum output tokens. It stops sending before exceeding the configured local reservation cap, stops starting new attempts after five minutes, and records provider-reported tokens separately. Exit success in live mode requires live-model execution in all 11 intended analytical cases and a replan in the failed-tool case. A real provider run and its token accounting remain unverified.
+
+An offline Python check using `httpx.MockTransport` called `BudgetTransport.handle_request()` twice at a reserved cap of 1,500. It printed `Local mock budget: first=200, second=400, upstream calls=1, reserved=1065, reported=13`.
+
+## Evaluator, security and interface
+
+- `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider tests/test_api_queue.py --tb=short` returned `4 passed, 1 warning in 6.23s`. A scripted provider exercised the evaluator opt-in, API mode selection, scope, and request cap. Ordinary private keys and guests could request only the fixed plan. The default cap is 15 accepted analysis requests for one key while its SQLite ledger persists.
+- The security selection below returned `9 passed, 2 warnings in 11.22s`. It covers the direct mock endpoint, analyst and self-approval restrictions, guest access to private data and inboxes, workspace isolation, the tool-layer approval gate, iteration and tool-call limits, and one message after concurrent approvals.
+
+```powershell
+.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider tests/test_api.py::test_mock_routes_enforce_their_access_boundaries tests/test_api.py::test_an_analyst_cannot_approve tests/test_api.py::test_an_approver_cannot_approve_their_own_request tests/test_api.py::test_public_demo_keeps_each_browser_and_the_private_workspace_isolated tests/test_api.py::test_private_inbox_delivery_requires_approval_and_retries_with_one_key tests/test_m5_safety.py::test_the_tool_refuses_without_any_approval tests/test_agent_graph.py::test_the_iteration_limit_stops_a_model_that_never_finishes tests/test_agent_graph.py::test_the_tool_call_limit_is_enforced_in_code tests/test_imports.py::test_concurrent_approval_records_only_one_decision --tb=short
+```
+
+- `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider tests/test_api.py::test_dispatch_distinguishes_bengaluru_from_its_destinations tests/test_ui_smoke.py::test_workspace_defaults_to_dispatch_and_can_prepare_a_report tests/test_ui_smoke.py::test_workspace_csv_import_follow_up_chart_and_export tests/test_ui_smoke.py::test_delivery_csv_runs_in_browser_without_sign_in --tb=short` returned `4 passed in 29.60s`. The dispatch workflow now asks for a real destination when a question treats Bengaluru as one. Dataset labels, required fields, storage and deletion are visible at upload.
+- The latest style and type commands returned `All checks passed!`, `140 files already formatted`, and `Success: no issues found in 61 source files`.
+- After adapting the deployment smoke command to the evaluator key, `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider tests/test_smoke.py --tb=short` returned `1 passed, 1 warning in 10.30s` on a local app using the fixed plan. The five-surface browser check also passed again.
+
+## Restart test
+
+`.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider tests/test_api.py::test_a_paused_approval_survives_a_restart --tb=short` returned `1 passed, 1 warning in 1.85s`. A fresh app instance opened the same SQLite files, found the pending approval, and recorded one mock email after approval.
+
+Render free web services use ephemeral storage. A spin-down, restart, or redeploy can erase uploads, approval state, checkpoints, audit history, and the evaluator request ledger. A local Docker Compose volume retains these files across container replacement. Source rollback restores executable code and can start with empty SQLite state. [Render free service storage](https://render.com/docs/free#local-files-lost-on-redeploy)
+
+## Manual steps
+
+1. **Run the live evaluation.** Create a key in a Groq project on the free tier. Use the following in this checkout's PowerShell session, with no key in a repo file. Record the provider run's actual result and check the saved traces, including the CSV-label and fault cases. [Groq API key setup](https://console.groq.com/docs/quickstart)
+
+   ```powershell
+   $env:GROQ_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Groq free-tier API key' -AsSecureString)).Password
+   .venv\Scripts\python.exe -B -m eval.final_submission --live --token-cap 150000
+   Remove-Item Env:GROQ_API_KEY
+   ```
+
+2. **Release only after the live gate passes.** Run `git push -u origin verification/final-submission` and merge the reviewed commit to the Render-linked branch. On the existing free service keep the existing Kaggle build secret. In **Manual Deploy**, select **Deploy latest commit** and confirm the reviewed SHA. Open `/ready`, then verify the fictional dispatch KPI and its CSV download. [Render manual deploys](https://render.com/docs/deploys#manual-deploys)
+3. **Enable evaluator access only if needed.** In the service's environment variables set `GROQ_API_KEY`, `GROQ_MODEL_MAIN=openai/gpt-oss-20b`, `GROQ_MODEL_FAST=openai/gpt-oss-20b`, `INSIGHTPILOT_EVALUATOR_ENABLED=true`, `INSIGHTPILOT_EVALUATOR_REQUEST_CAP=15`, and one distinct `INSIGHTPILOT_EVALUATOR_KEY` of at least 32 characters. Share the evaluator key privately. The evaluator enters it through **Use a workspace key** and selects **Use LLM** for step 5 of the walkthrough. Leave evaluator mode off if the live gate is open. Do not set or use a paid provider.
+4. **Roll back if needed.** In Render's deploy history, locate the successful deployment of `a01539907319d4ea8c3e98fcb30ac54dfe86f545` and choose **Roll back** if available. Otherwise choose **Manual Deploy → Deploy a specific commit** and enter that SHA. Verify `/ready` and the October dispatch KPI export. [Render rollbacks](https://render.com/docs/rollbacks) · [Specific commit deployment](https://render.com/docs/deploys#deploying-a-specific-commit)
+5. **Optional real email.** In Render's environment, add `RESEND_API_KEY` with sending permission, `INSIGHTPILOT_MAIL_FROM=onboarding@resend.dev`, and `INSIGHTPILOT_MAIL_TO` set to the Resend account's email. Use the private analyst and approver keys for one approved test, then check the actual inbox. For another address, use a sender on a verified domain. [Resend setup and verification](RUNBOOK.md#send-approved-reports-to-a-real-inbox) · [Resend test sender](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)

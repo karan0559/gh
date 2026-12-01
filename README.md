@@ -21,15 +21,15 @@ simulation and can also switch to Olist. **Try a live comparison** opens `/try` 
 **Prepare report** drafts and queues a report for approval. Demo users see the result in their own outbox.
 Private workspaces can send an approved report to a configured inbox. [Setup](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
 
-**Import CSV for agent analysis** maps a delivery export, shows data quality and a preview, and saves the normalized
+**Uploaded delivery CSV · agent analysis** maps a delivery export, shows data quality and a preview, and saves the normalized
 records to the workspace. See the monthly delivery trend, then ask a question, inspect its evidence, follow up,
-and prepare or export a report. **Analyze a CSV in this browser** shows immediate charts from recognized sales or
+and prepare or export a report. **Uploaded CSV · browser only** shows immediate charts from recognized sales or
 delivery fields. [CSV workflow](#analyze-a-delivery-csv)
 
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
 A pending approval survived local container replacement on a named volume and produced one mock email after approval.
-The import and monitoring enhancements were verified locally. Deploy this revision on Render to enable them on the public service.
+The final verification branch is held pending the live-model evaluation. The baseline passed 805 tests and the app regression run passed 807. The new frozen deterministic evaluation passed 15 of 15 after fixing grouped-query recovery. Raw dispatch and import rates agreed with the chat, chart, evidence, CSV download, and approval draft. [Final verification and commands](docs/FINAL_VERIFICATION.md)
 
 ![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
 
@@ -124,12 +124,12 @@ python -m pytest -q                   # tests use a synthetic fixture, no Kaggle
 python -m api                         # then open http://127.0.0.1:8000
 ```
 
-- **LLM:** copy `.env.example` to `.env` and add a free Groq key. Without it, everything works on the fixed plan.
+- **Evaluator LLM:** configure the provider and one evaluator key in the process environment. Evaluator access is off by default, and the evaluator must explicitly select **Use LLM**. Guests and ordinary workspace keys use the fixed plan. [Evaluator setup](docs/FINAL_VERIFICATION.md#manual-steps)
 - **Docker:** `docker compose up --build` (uses `dataset/`), then open http://127.0.0.1:8000.
 - **Docker without Kaggle:** `docker build --build-arg DATASET_SOURCE=fixture -t insightpilot:fixture .`, then
   `docker run --rm -p 127.0.0.1:8000:8000 -v insightpilot-fixture-var:/app/var insightpilot:fixture`.
   This uses fictitious Olist-format orders. The dispatch simulation and workspace CSV example also work.
-- **Render:** add the `kaggle.json` Secret File in the service's Environment settings, then deploy the current commit. The image reads the token from a temporary build mount. Generate distinct analyst and approver keys on the service. Add `GROQ_API_KEY` to enable the LLM. Check `/ready`, then run `python -m eval.smoke --base <url>` with the two smoke keys configured. [Render build secrets](https://render.com/docs/docker-secrets) · [Deployment runbook](docs/RUNBOOK.md)
+- **Render:** keep the existing service and its Kaggle build secret. After all release checks pass, deploy the reviewed commit and check `/ready`. A provider key alone leaves LLM requests disabled. [Deployment and rollback](docs/FINAL_VERIFICATION.md#manual-steps)
 - **Terminal:** `python -m agent.run --no-llm "Why did the late-delivery rate rise in Q1 2018?"`.
 
 See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat model](docs/THREAT_MODEL.md) and
@@ -152,7 +152,7 @@ See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat m
 
 Use **Create practice dataset** in the workspace to generate 360 fictional deliveries across six completed months.
 It saves the data and shows a monthly lateness trend in one step. For a quick check with a sales export, choose
-**Analyze a CSV in this browser**. Recognized columns such as Order Date, Total Revenue, Total Profit and Units
+**Uploaded CSV · browser only**. Recognized columns such as Order Date, Total Revenue, Total Profit and Units
 Sold provide a revenue or record-count chart and totals. Lateness requires promised and actual delivery dates.
 
 The workspace import sends the file to the service for validation. Only normalized dates, short operational group
