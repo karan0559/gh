@@ -6,6 +6,7 @@
   const saved = $("saved-dataset");
   const save = $("save-import");
   const previewButton = $("preview-import");
+  const generate = $("generate-import");
   const error = $("import-error");
   const status = $("import-status");
   const confirmDelete = $("dataset-delete-confirm");
@@ -27,7 +28,10 @@
   function selectDataset() {
     confirmDelete.hidden = true;
     $("delete-dataset").disabled = !saved.value;
-    selectImportedDataset(choices.find((value) => value.dataset_id === saved.value) || null);
+    const selected = choices.find((value) => value.dataset_id === saved.value) || null;
+    selectImportedDataset(selected);
+    const profile = selected?.profile;
+    datasetOverview.drawDeliveries($("import-trend"), profile?.monthly || [], profile?.cohort.replaceAll("_", " "));
   }
 
   async function refresh(preferred = importedDataset?.dataset_id) {
@@ -84,6 +88,10 @@
         ...preview.issues,
       ]));
     }
+    $("adjust-import").open = Boolean(preview.issues.length);
+    $("detected-import").textContent = preview.issues.length
+      ? "Review the detected fields and any validation issues before saving. For sales charts, choose Analyze a CSV in this browser."
+      : "Columns detected automatically. Review the preview and save to see trends and use the delivery agent.";
     const profile = preview.profile;
     if (profile) {
       quality.append(el("p", { text: `${count(profile.orders)} usable orders · ${count(profile.delivered)} delivered · ${count(profile.late)} late.` }));
@@ -110,7 +118,7 @@
   async function operation(task) {
     if (running) return;
     running = true;
-    const controls = [input, previewButton, save, $("import-date-order"), ...$("import-mapping").querySelectorAll("select")];
+    const controls = [input, previewButton, generate, save, $("import-date-order"), ...$("import-mapping").querySelectorAll("select")];
     controls.forEach((control) => { control.disabled = true; });
     error.hidden = true;
     try { await task(); } catch (problem) { reportError(problem); }
@@ -136,6 +144,7 @@
   saved.addEventListener("change", selectDataset);
   input.addEventListener("change", () => {
     resetPreview();
+    $("import-date-order").value = "auto";
     status.textContent = "";
     $("import-name").value = (input.files[0]?.name || "").replace(/\.csv$/i, "").slice(0, 80);
   });
@@ -154,6 +163,17 @@
     $("new-import").open = false;
     await refresh(dataset.dataset_id);
     status.textContent = "Dataset saved. You can now ask the agent a question.";
+  }));
+  generate.addEventListener("click", () => operation(async () => {
+    status.textContent = "Generating and saving fictional delivery records…";
+    const dataset = await api("/v1/datasets", { method: "POST", body: JSON.stringify({
+      csv_text: datasetOverview.generatePracticeCsv(), name: "Fictional delivery practice",
+    }) });
+    resetPreview();
+    input.value = "";
+    $("new-import").open = false;
+    await refresh(dataset.dataset_id);
+    status.textContent = "Practice dataset created. Use the trend to choose a month to investigate.";
   }));
   $("delete-dataset").addEventListener("click", () => { confirmDelete.hidden = false; });
   $("cancel-dataset-delete").addEventListener("click", () => { confirmDelete.hidden = true; });

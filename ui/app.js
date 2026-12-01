@@ -302,13 +302,14 @@ function setDataset(value) {
   $("import-workbench").hidden = !imported;
   $("dataset-window").hidden = upload || (imported && !importedDataset);
   $("use-llm").disabled = upload || auth.visitor || !config.llm;
+  $("analysis-title").textContent = upload ? "CSV analysis" : "Delivery analysis";
   $("analysis-intro").textContent = upload
-    ? "See delivery counts, late rates, and a breakdown by destination from your own data."
+    ? "See sales or delivery trends from your own data, right in your browser."
     : "Investigate delivery issues, inspect the evidence, and prepare reports for approval.";
   syncAnalysisControls();
   const source = clear($("dataset-source"));
   if (upload) {
-    $("dataset-name").textContent = "Your delivery data";
+    $("dataset-name").textContent = "Your CSV data";
     source.textContent = "Clear the data or close the tab to remove the results.";
     source.hidden = false;
     return;
@@ -391,7 +392,7 @@ async function refreshInbox() {
     const config = await api("/v1/inbox-config").catch(() => null);
     if (!auth.visitor && key && key === sessionKey()) reportInbox = config?.recipient || null;
   }
-  $("report-delivery-mode").textContent = reportInbox ? "Approval required · Inbox delivery" : "Approval required · Demo outbox";
+  $("report-delivery-mode").textContent = reportInbox ? "Approval required · Real inbox" : "Approval required · Demo outbox only";
 }
 
 async function prepareReport() {

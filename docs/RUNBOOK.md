@@ -34,7 +34,7 @@ workspace state locally, including the checkpoint database. [Render free service
    For a different recipient, use a sender on a domain verified in Resend. [Resend test sender rules](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)
 2. Apply all three entries together with **Save and deploy**. This applies the settings to the existing build.
    [Render environment settings](https://render.com/docs/configure-environment-variables)
-3. Choose **Use a workspace key**, enter the existing analyst key, and check for **Inbox delivery** by the
+3. Choose **Use a workspace key**, enter the existing analyst key, and check for **Real inbox** by the
    **Prepare report** button. Prepare a report, switch to the private approver key, and confirm the destination.
 4. Look for **Accepted by email provider** on the approval and check for the message in the configured inbox.
    Provider acceptance precedes delivery to the recipient. The approval ID is sent as the idempotency key on retries.

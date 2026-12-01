@@ -69,6 +69,22 @@ def test_import_reports_duplicates_and_incomplete_rows():
     assert preview.profile and preview.profile.delivered == 1 and rows[-1].delivered is None
 
 
+def test_import_infers_date_order_and_profiles_monthly_rates():
+    source = (
+        "Tracking Number,Order Date,Delivery Due,Actual Delivery Date\n"
+        "A,09/14/2026,09/17/2026,09/16/2026\n"
+        "B,10/03/2026,10/07/2026,10/09/2026\n"
+        "C,10/02/2026,10/05/2026,\n"
+    )
+    preview, _ = inspect_import(ImportInput(csv_text=source))
+    assert not preview.issues and preview.profile
+    assert preview.profile.cohort == "order_date"
+    assert [(item.month, item.delivered, item.late) for item in preview.profile.monthly] == [
+        ("2026-09", 1, 0),
+        ("2026-10", 1, 1),
+    ]
+
+
 def test_imported_investigation_follow_up_approval_and_recovery(tmp_path, olist_db_path):
     settings = settings_for(tmp_path, olist_db_path)
     app = create_app(settings, load_env=False)
