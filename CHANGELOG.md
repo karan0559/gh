@@ -4,6 +4,15 @@ All notable changes. Dates are 2026.
 
 ## [Unreleased]
 
+### Fixed (1 Dec, found in a code review)
+- Imported CSVs now distinguish "May I see…" from dates such as "in may" and keep both periods in comparisons such as "May 2026 with October".
+- An app-managed analytic tool step that uses the import-specific `destination` or `category` dimensions on Olist or dispatch data now returns a typed `dimension_unavailable` error with supported alternatives. The planner can use the error to replan.
+- **Download report CSV** now reads single-figure results from `compute_metric.value`. The browser test covers a comparison export and a KPI export.
+- The import warning said "including 0 duplicate order IDs" when there were none.
+
+### Added (25 Nov to 1 Dec)
+CSV imports with mapping and validation; the Bengaluru dispatch scenario; guest workspaces with signed browser sessions; the landing, scenario and try pages; threshold monitoring; CSV and PDF export; and optional delivery to one approved Resend inbox. Details and test evidence are in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) and [docs/ENHANCEMENT_AUDIT.md](docs/ENHANCEMENT_AUDIT.md).
+
 ### Changed (24 Nov): the web page redesigned as an operations tool, frontend only
 The APIs, agent, tools, verifier and approval logic are unchanged. The design, its states and the measured results are in [UI_BRIEF.md](docs/UI_BRIEF.md); before and after screenshots are in `docs/screenshots/redesign/`.
 - **Look:** one neutral grey scale, one blue accent, status colours used only for status. Design tokens are defined once in `ui/app.css`. Dense tables with tabular numbers and units in the headers.

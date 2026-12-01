@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from csv import reader
 from pathlib import Path
 
 import pytest
@@ -118,6 +119,12 @@ def test_workspace_csv_import_follow_up_chart_and_export(page, base_url):
     ask(page, "And by category?")
     assert "Oct 2026" in page.locator("#summary").inner_text()
     assert page.locator("#answer-comparison meter").count() >= 2
+    # A single-figure answer cites compute_metric, whose result has `value` and no `total` (export broke on it).
+    ask(page, "What was the late-delivery rate in October 2026?")
+    with page.expect_download() as kpi_export:
+        page.get_by_role("button", name="Download report CSV").click()
+    with kpi_export.value.path().open(encoding="utf-8-sig", newline="") as report:
+        assert any(row[:2] == ["Period result", "Oct 2026: 75.00%"] for row in reader(report))
 
 
 def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_url):

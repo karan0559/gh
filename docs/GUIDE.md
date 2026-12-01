@@ -32,7 +32,7 @@ InsightPilot is an AI analyst for delivery operations at an online marketplace, 
 - A few sellers do **not** explain most lateness (weak).
 - Freight share is unrelated to lateness (not supported).
 
-So the agent answers an operations manager's questions: where lateness is concentrated, whether time is lost at the seller or in transit, and how it is trending.
+The agent shows where lateness is concentrated, how rates change over time, and how recorded seller handovers and transit durations compare across groups. Operational causes require separate evidence.
 
 **Why it exists:** Karan's AI mini-project (Project 7) for the Incedo North Stars pre-joining programme, due 1 Dec 2026. Until 21 Nov it ran on synthetic data with planted answers. Incedo asked for real data and a genuine problem, and [ADR 0007](adr/0007-real-data.md) records why and how it moved.
 
@@ -87,7 +87,7 @@ python -m api                         # then open http://127.0.0.1:8000
 |---|---|
 | **Top bar: Connected · model name** | The server is up and an LLM key is configured; "fixed plan only" means none is. "Server unreachable" in red means the page cannot reach the API; it checks again every 10 seconds. |
 | **Use LLM** switch | Off forces the fixed plan: no tokens, a few seconds. On uses the real LLM: about a minute for a root-cause question on the free tier. |
-| **Analyst / Approver** | Analysts ask; approvers decide on emails, never on their own request. |
+| **Analyst / Approver** | Analysts submit reports and approvers decide. In a private workspace, an approver cannot approve a request created with the approver role. In a guest workspace, the same visitor may switch roles and approve the analyst's request. Guest delivery uses the demo outbox. |
 | **Example questions** | Shown before the first question; they cover every kind of answer. |
 | **Working on it** | A step list: each step says Waiting, Running, Done, Failed or Retried, with each query as a sub-row. |
 | **Status banner** | **Evidence checks passed**, **Held for human review**, **One more detail needed**, **No data**, or **Blocked**. The banner shows the number of automated checks or lists flagged items as applicable. The line under the question identifies the LLM or fixed plan. |

@@ -84,7 +84,8 @@
     const quality = clear($("import-quality"));
     if (preview.issues.length) {
       quality.append(alertBox("warning", "Review the CSV", [
-        ...(preview.invalid_rows ? [`${count(preview.invalid_rows)} invalid rows, including ${count(preview.duplicate_orders)} duplicate order IDs.`] : []),
+        ...(preview.invalid_rows ? [`${count(preview.invalid_rows)} invalid ${preview.invalid_rows === 1 ? "row" : "rows"}${preview.duplicate_orders
+          ? `, including ${count(preview.duplicate_orders)} duplicate order ${preview.duplicate_orders === 1 ? "ID" : "IDs"}` : ""}.`] : []),
         ...preview.issues,
       ]));
     }
