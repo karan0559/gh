@@ -97,6 +97,10 @@ class DatasetError(Exception):
     """An import is unavailable, in use, or over its workspace quota."""
 
 
+class EvaluatorLimitReached(Exception):
+    """The evaluator key has used its analysis request allowance."""
+
+
 class MonitorAlertExists(Exception):
     def __init__(self, request_id: str) -> None:
         super().__init__(request_id)
@@ -152,11 +156,16 @@ class AppStore:
         dataset_id: str | None = None,
         follow_up_to: str | None = None,
         monitor_key: str | None = None,
+        request_cap: int | None = None,
     ) -> None:
         stamp = now()
         with self._connect() as connection:
-            if dataset_id or monitor_key:
+            if dataset_id or monitor_key or request_cap is not None:
                 connection.execute("BEGIN IMMEDIATE")
+            if request_cap is not None:
+                count = connection.execute("SELECT count(*) FROM requests WHERE demo_id = ?", (demo_id,)).fetchone()[0]
+                if count >= request_cap:
+                    raise EvaluatorLimitReached
             if dataset_id:
                 if not connection.execute(
                     "SELECT 1 FROM imported_datasets WHERE dataset_id = ? AND demo_id IS ?", (dataset_id, demo_id)

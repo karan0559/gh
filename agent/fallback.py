@@ -245,9 +245,19 @@ def playbook_comparisons(entities: Entities) -> list[PlannedStep]:
 def next_steps(intent: str, entities: Entities, calls: Sequence[ToolCall]) -> list[PlannedStep]:
     """Finish the playbook: any opening step that has not run yet. When an LLM stops partway, code completes it."""
     if entities.upload_dimensions is not None and intent != "root_cause":
+        import_steps = first_steps(intent, entities, "")
+        if (
+            intent == "kpi_lookup"
+            and entities.group_by
+            and any(
+                call.tool == "compute_metric" and not call.ok and call.args.get("group_by") == entities.group_by
+                for call in calls
+            )
+        ):
+            import_steps += _lookup_steps(entities.model_copy(update={"group_by": None}))
         return [
             step
-            for step in first_steps(intent, entities, "")
+            for step in import_steps
             if not _covered(step, calls)
             and all(_step_key(call.tool, call.args) != _step_key(step.tool, step.args) for call in calls)
         ]
@@ -409,6 +419,8 @@ def _kpi_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
         f"{_scope(entities, metric)} in {label} was {value_text(metric, result['value'])}, across {count:,} "
         f"{'delivered orders' if base == 'delivered' else 'orders'}."
     )
+    if entities.upload_dimensions is not None and entities.group_by and group_by is None:
+        claim += " The requested breakdown was unavailable, so this figure covers all matching orders."
     findings = [Finding(claim=claim, evidence=[call.evidence_id])]
     rows = result["rows"]
     if len(entities.states) > 1 and group_by == "customer_state":

@@ -36,13 +36,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 
 from agent.graph import AgentDeps, RunRecord, resume_question, run_question, stream_question
 from agent.llm import LLMError, LLMProvider, describe_provider, provider_from_env
 from agent.registry import execute_tool
 from agent.run import new_request_id
-from agent.store import AppStore, DatasetError, DecisionError, MonitorAlertExists
+from agent.store import AppStore, DatasetError, DecisionError, EvaluatorLimitReached, MonitorAlertExists
 from api.middleware import BodyLimitMiddleware, ObservabilityMiddleware, OriginGuardMiddleware
 from api.observability import (
     bind_request_id,
@@ -138,7 +138,7 @@ EXAMPLES: list[dict[str, str]] = [
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=MAX_QUESTION_CHARS)
-    use_llm: bool = True
+    use_llm: bool = False
     dataset: WorkspaceDataset = "historical"
     dataset_id: str | None = Field(default=None, pattern=r"^ds-[0-9a-f]{32}$")
     follow_up_to: str | None = Field(default=None, max_length=64)
@@ -176,6 +176,9 @@ class Settings(BaseModel):
     public_demo: bool = True
     public_url: str
     inbox: InboxDelivery | None = None
+    evaluator_enabled: bool = False
+    evaluator_key: SecretStr | None = None
+    evaluator_request_cap: int = Field(default=15, gt=0, le=100)
     rate_limit_per_minute: int = Field(default=240, gt=0)  # the page polls once a second while a run is going
     run_limit_per_minute: int = Field(default=10, gt=0)  # new runs are what spend LLM tokens
     max_body_bytes: int = Field(default=65_536, gt=0)
@@ -204,6 +207,9 @@ def settings_from_env() -> Settings:
 def _optional_settings(env: Mapping[str, str]) -> dict[str, Any]:
     names = {
         "public_demo": "INSIGHTPILOT_PUBLIC_DEMO",
+        "evaluator_enabled": "INSIGHTPILOT_EVALUATOR_ENABLED",
+        "evaluator_key": "INSIGHTPILOT_EVALUATOR_KEY",
+        "evaluator_request_cap": "INSIGHTPILOT_EVALUATOR_REQUEST_CAP",
         "rate_limit_per_minute": "INSIGHTPILOT_RATE_LIMIT_PER_MINUTE",
         "run_limit_per_minute": "INSIGHTPILOT_RUN_LIMIT_PER_MINUTE",
         "max_body_bytes": "INSIGHTPILOT_MAX_BODY_BYTES",
@@ -211,6 +217,11 @@ def _optional_settings(env: Mapping[str, str]) -> dict[str, Any]:
         "price_out_per_mtok": "LLM_PRICE_OUT_PER_MTOK",
     }
     return {field: env[name] for field, name in names.items() if env.get(name)}
+
+
+def _evaluator_key(settings: Settings) -> str:
+    key = settings.evaluator_key.get_secret_value() if settings.evaluator_key else ""
+    return key if settings.evaluator_enabled and len(key) >= 32 and key not in settings.keys.values() else ""
 
 
 def config_problems(settings: Settings, env: Mapping[str, str]) -> list[str]:
@@ -221,6 +232,8 @@ def config_problems(settings: Settings, env: Mapping[str, str]) -> list[str]:
         problems.append("Set both INSIGHTPILOT_ANALYST_KEY and INSIGHTPILOT_APPROVER_KEY, or neither.")
     if analyst and analyst == approver:
         problems.append("INSIGHTPILOT_ANALYST_KEY and INSIGHTPILOT_APPROVER_KEY must be different.")
+    if settings.evaluator_enabled and not _evaluator_key(settings):
+        problems.append("Evaluator mode needs a distinct INSIGHTPILOT_EVALUATOR_KEY of at least 32 characters.")
     if settings.demo_keys and env.get("RENDER"):
         problems.append("Demo keys are not allowed on a deployed service. Set the two INSIGHTPILOT_*_KEY variables.")
     inbox_configured = [bool(env.get(variable)) for variable in INBOX_ENV.values()]
@@ -335,6 +348,8 @@ def create_app(
     llm_queue: list[str] = []  # LLM runs accepted but not started yet, oldest first
     queue_lock = threading.Lock()
     roles_by_key = {key: role for role, key in settings.keys.items()}
+    evaluator_key = _evaluator_key(settings)
+    evaluator_scope = "evaluator-" + hashlib.sha256(evaluator_key.encode()).hexdigest()
     sessions = DemoSessions(settings.keys, settings.demo_keys)
     limiter = RateLimiter()
     router = APIRouter()
@@ -530,6 +545,9 @@ def create_app(
     def workspace_access(request: Request, response: Response, x_api_key: str | None = Header(default=None)) -> Access:
         response.headers["Cache-Control"] = "no-store"
         if x_api_key is not None:
+            if is_evaluator(x_api_key):
+                limiter.check(evaluator_scope, settings.rate_limit_per_minute)
+                return Access("analyst", evaluator_scope, evaluator=True)
             role = roles_by_key.get(x_api_key)
             if role in ("analyst", "approver"):
                 limiter.check(f"all:{role}", settings.rate_limit_per_minute)
@@ -538,6 +556,9 @@ def create_app(
             limiter.check("demo:requests", settings.rate_limit_per_minute)
             return access
         raise HTTPException(401, "Join the demo or enter a workspace API key.")
+
+    def is_evaluator(key: str) -> bool:
+        return bool(evaluator_key and secrets.compare_digest(evaluator_key.encode(), key.encode()))
 
     def approver_only(access: Access = Depends(workspace_access)) -> Access:
         if access.role != "approver":
@@ -600,7 +621,7 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         access = visitor(request)
         return {
-            "llm_available": provider is not None,
+            "llm_available": provider is not None and bool(evaluator_key),
             "provider": provider_text,
             "provider_label": provider_label,
             "data_range": {"start": DATA_START.isoformat(), "end": DATA_END.isoformat()},
@@ -618,7 +639,9 @@ def create_app(
         }
 
     @router.post("/login")
-    def login(body: LoginRequest) -> dict[str, str]:
+    def login(body: LoginRequest) -> dict[str, str | bool]:
+        if is_evaluator(body.key):
+            return {"role": "analyst", "evaluator": True}
         role = roles_by_key.get(body.key)
         if role is None:
             raise HTTPException(401, "Unknown key.")
@@ -770,12 +793,13 @@ def create_app(
                 raise HTTPException(422, "Follow-ups must use the same dataset as the prior investigation.")
             if previous["status"] not in ("done", "awaiting_approval"):
                 raise HTTPException(409, "Wait for the prior investigation to finish first.")
-        chosen = provider if body.use_llm and access.demo_id is None else None
+        chosen = provider if body.use_llm and access.evaluator else None
         mode = "llm" if chosen else "fixed_plan"
         request_id = new_request_id()
         bind_request_id(request_id)
         question = body.question.strip()
-        demo_job = reserve_demo_job(access)
+        demo_job = reserve_demo_job(access) if not access.evaluator else False
+        scoped = access.demo_id is not None
         try:
             try:
                 store.create_request(
@@ -788,9 +812,12 @@ def create_app(
                     body.dataset_id,
                     body.follow_up_to,
                     monitor_key,
+                    request_cap=settings.evaluator_request_cap if access.evaluator else None,
                 )
             except DatasetError as error:
                 raise HTTPException(404, str(error)) from error
+            except EvaluatorLimitReached as error:
+                raise HTTPException(429, "This evaluator key has reached its analysis request cap.") from error
             store.audit(
                 access.role, "request_created", request_id, detail={"question": question, "dataset": body.dataset}
             )
@@ -801,11 +828,11 @@ def create_app(
                 with queue_lock:
                     llm_queue.append(request_id)
                 executor.submit(
-                    run_new, request_id, question, chosen, access.role, body.dataset, False, previous_question
+                    run_new, request_id, question, chosen, access.role, body.dataset, scoped, previous_question
                 )
             else:
                 fast_executor.submit(
-                    run_new, request_id, question, None, access.role, body.dataset, False, previous_question
+                    run_new, request_id, question, None, access.role, body.dataset, scoped, previous_question
                 )
         except Exception:
             if demo_job:

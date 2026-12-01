@@ -2,30 +2,21 @@
 
 ## Incedo evaluator walkthrough
 
-Use the local build for the CSV and monitoring steps until the new release is on Render. Start it with
-`python -m api` after preparing the database, or use the fixture image for a demo without a Kaggle account.
-Open the [local workspace import](http://127.0.0.1:8000/?dataset=uploaded). [Local setup](../README.md#run-it)
+Use the final verification branch locally while the release is held. Start the app with `python -m api` after preparing Olist, or use the fixture image. Keep a separate browser session for the public approval demo. [Local setup](../README.md#run-it)
 
-1. **Introduce the business problem (30 seconds).** “A delivery manager wants to know which part of the network to
-   investigate after late shipments increase. InsightPilot finds the change, shows the evidence, and asks before
-   releasing the report.” Show the Bengaluru scenario as a guided example or start from the manager's file.
-2. **Import the file (1 minute).** Choose **Start as analyst** and download the example CSV. Upload it and select
-   **Preview mapping**. Show how `Tracking Number`, `Delivery Due`, and `Actual Delivery Date` map to the required
-   roles. Point out the missing delivery date and the normalized preview. Save the dataset.
-3. **Investigate (90 seconds).** Ask “Why did shipment performance decline last month?” Show the pipeline from
-   interpretation and knowledge retrieval to queries, reflection and verification. The late rate was 25% in
-   September and 75% in October. Open the destination or category evidence and the recommendation. Explain that
-   the breakdown shows where the change came from and a dispatch record is needed to establish the cause. Point to
-   the **fixed analysis plan** label. A configured private run can use the LLM and displays its mode separately.
-4. **Follow up and export (45 seconds).** Select **Ask a follow-up** and enter “And by category?” The question keeps
-   the October context. Show the chart and export the verified CSV or save the printable report as PDF.
-5. **Approve and trace (90 seconds).** Prepare a report for `ops@marketplace.example`. Show the pending approval and
-   empty outbox. Switch to **Approver**, review the recipient and evidence, approve, and open **Audit log → Demo
-   outbox**. Show one message and the approval decision. The demo delivers to the app's outbox.
-6. **Close with reliability (45 seconds).** Show the evaluation table and explain the injected-fault case that
-   returned no data after retries. Optionally run the [monitor command](RUNBOOK.md#check-delivery-exceptions) to
-   show the same approval flow starting from a threshold breach. Demonstrate saved decisions across restarts using
-   the local volume. The free hosted service can discard this state.
+1. **Introduce the problem.** A delivery manager needs to locate a rise in lateness, check the evidence, and review a report before sending it.
+2. **Show the datasets.** Explain that Bengaluru is the fictional dispatch origin and Pune, Delhi, and Hyderabad are its destinations. Historical Olist uses anonymized marketplace orders.
+3. **Check the dispatch KPI.** In the fictional dispatch workspace, ask **“What was the late-delivery rate in October 2026?”** The answer is **23.13%**, or 195 late orders out of 843 delivered. Download the CSV and check the **Period result** row.
+4. **Import the sample.** Open `/?dataset=uploaded`. If live evaluator access is configured, enter the evaluator key via **Use a workspace key** before importing. Otherwise start as a guest analyst. Download the example, preview the mapped fields, and save the dataset.
+5. **Run the investigation.** If the evaluator key and provider are configured, enable **Use LLM**. Ask **“Why did shipment performance decline last month?”** Show the actual answer mode. With evaluator access unavailable, run the fixed plan and say the live check is pending.
+6. **Read the chart.** The sample rate rises from **25% in September** to **75% in October**. Open the two periods in the chart.
+7. **Trace the evidence.** Open **View source query** and the destination finding. Explain that the results locate the change and that operational causes require separate records.
+8. **Follow up.** Click **Ask a follow-up** and enter **“And by category?”** Point out the retained October period and the grouped evidence.
+9. **Explain file handling.** The browser-only view keeps data in the tab. The workspace preview sends the file for validation, saving retains mapped fields, and **Delete dataset** removes the saved records. Existing reports and audit entries remain.
+10. **Create a draft.** In the separate guest session, start as analyst and prepare a dispatch report. Show the pending approval and empty demo outbox.
+11. **Approve and audit.** Switch to guest approver. Review and approve the report. Show one message in the demo outbox and the matching decision in the audit log.
+12. **Show restart behavior.** Explain that the pending-approval test retained both local SQLite databases and delivered one mock message after approval. Free Render can discard that state. [Restart evidence](FINAL_VERIFICATION.md#restart-test)
+13. **Close with the evaluation.** Show the frozen deterministic result of 15 of 15, including the recovered grouping failure, then state the live-model result separately. Invite the evaluator to choose a question or inspect the traces. [Final verification](FINAL_VERIFICATION.md)
 
 ## Public walkthrough
 
@@ -42,8 +33,7 @@ Open the [local workspace import](http://127.0.0.1:8000/?dataset=uploaded). [Loc
 
 ## Historical Olist walkthrough
 
-Choose **Historical Olist orders** in the workspace and use the fixed plan for the walkthrough below. Show a
-separate live-model run from the private workspace if time permits, with its mode and evidence visible.
+Choose **Historical Olist orders** in the workspace and use the fixed plan for the walkthrough below. Use step 5 above for a separate model run when evaluator access is configured.
 
 ## Before you start (5 minutes ahead)
 
@@ -51,7 +41,7 @@ separate live-model run from the private workspace if time permits, with its mod
    - Open Render at least a minute early if using it. Idle spin-down, restart or redeploy clears the approval queue,
      audit log and mock outbox on the free tier.
 2. The top bar identifies the configured provider or shows **fixed plan only**. Each answer reports the mode it used.
-3. A root-cause question takes about a minute with the LLM on the free tier (8,000 tokens a minute). Narrate while it runs, or switch **Use LLM** off for an answer in a few seconds. Say which you are doing.
+3. If you choose the evaluator workspace, leave **Use LLM** off until step 5. Point to the answer's execution mode and evidence after it finishes.
 4. Have the backup video ready.
 
 ## 0. The opening line — 20 seconds

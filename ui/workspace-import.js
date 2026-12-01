@@ -91,7 +91,7 @@
     }
     $("adjust-import").open = Boolean(preview.issues.length);
     $("detected-import").textContent = preview.issues.length
-      ? "Review the detected fields and any validation issues before saving. For sales charts, choose Analyze a CSV in this browser."
+      ? "Review the detected fields and any validation issues before saving. For sales charts, choose Uploaded CSV · browser only."
       : "Columns detected automatically. Review the preview and save to see trends and use the delivery agent.";
     const profile = preview.profile;
     if (profile) {

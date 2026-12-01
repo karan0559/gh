@@ -3,8 +3,8 @@
     python -m eval.smoke --base https://insightpilot-wory.onrender.com          # fixed plan, no LLM tokens
     python -m eval.smoke --base https://insightpilot-wory.onrender.com --llm    # root cause through the LLM
 
-The two role keys come from SMOKE_ANALYST_KEY and SMOKE_APPROVER_KEY (environment or .env), never from the
-command line, so they stay out of shell history. The run creates real requests, one approval and one mock email
+The role keys come from SMOKE_ANALYST_KEY and SMOKE_APPROVER_KEY in the environment. The --llm flag also needs
+SMOKE_EVALUATOR_KEY. The run creates real requests, one approval and one mock email
 on the target; the mail service is the built-in mock, so nothing leaves the app.
 """
 
@@ -52,11 +52,13 @@ class Smoke:
         timeout_s: float = 240,
         sleep: Callable[[float], None] = time.sleep,
         prefix: str = "/v1",
+        evaluator_key: str | None = None,
     ) -> None:
         self.client = client
         self.prefix = prefix
         self.analyst = {"X-API-Key": analyst_key}
         self.approver = {"X-API-Key": approver_key}
+        self.evaluator = {"X-API-Key": evaluator_key} if evaluator_key else None
         self.timeout_s = timeout_s
         self.sleep = sleep
         self.checks: list[Check] = []
@@ -65,10 +67,12 @@ class Smoke:
         self.checks.append(Check(name, bool(passed), detail, required))
         return bool(passed)
 
-    def wait(self, request_id: str, until: tuple[str, ...] = FINISHED) -> dict[str, Any]:
+    def wait(
+        self, request_id: str, until: tuple[str, ...] = FINISHED, headers: dict[str, str] | None = None
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + self.timeout_s
         while True:
-            job = self.client.get(f"{self.prefix}/requests/{request_id}", headers=self.analyst).json()
+            job = self.client.get(f"{self.prefix}/requests/{request_id}", headers=headers or self.analyst).json()
             if job["status"] in until or time.monotonic() > deadline:
                 return job
             self.sleep(1.0)
@@ -77,7 +81,7 @@ class Smoke:
         body = {"question": question, "use_llm": use_llm}
         accepted = self.client.post(f"{self.prefix}/requests", json=body, headers=headers or self.analyst)
         accepted.raise_for_status()
-        return self.wait(accepted.json()["request_id"])
+        return self.wait(accepted.json()["request_id"], headers=headers)
 
     def outbox(self) -> list[dict[str, Any]]:
         response = self.client.get("/mock/email/outbox", headers=self.approver)
@@ -113,9 +117,13 @@ class Smoke:
         cited = any(c.startswith("glossary:") for c in response.get("citations", []))
         self.check("definition is answered from the glossary", response.get("status") == "answered" and cited)
 
-        job = self.ask(ROOT_CAUSE, use_llm=use_llm)
+        job = self.ask(ROOT_CAUSE, use_llm=use_llm, headers=self.evaluator if use_llm else None)
         response = (job.get("result") or {}).get("response", {})
-        mode, seconds = job.get("mode"), job.get("elapsed_seconds") or 0
+        mode, seconds = response.get("mode"), job.get("elapsed_seconds") or 0
+        if use_llm:
+            self.check(
+                "root cause used the live model", mode == "llm" and response.get("usage", {}).get("llm_calls", 0) > 0
+            )
         self.check(
             f"root cause runs ({mode})",
             job["status"] == "done" and response.get("status") == "answered",
@@ -210,7 +218,7 @@ def load_keys() -> tuple[str, str]:
         pass
     analyst, approver = os.environ.get("SMOKE_ANALYST_KEY"), os.environ.get("SMOKE_APPROVER_KEY")
     if not analyst or not approver:
-        raise SystemExit("Set SMOKE_ANALYST_KEY and SMOKE_APPROVER_KEY in .env (copy them from the Render dashboard).")
+        raise SystemExit("Set SMOKE_ANALYST_KEY and SMOKE_APPROVER_KEY in the process environment.")
     return analyst, approver
 
 
@@ -221,9 +229,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prefix", default="/v1", help="API prefix; use /api for a service deployed before /v1")
     args = parser.parse_args(argv)
     analyst, approver = load_keys()
+    evaluator = os.environ.get("SMOKE_EVALUATOR_KEY") if args.llm else None
+    if args.llm and not evaluator:
+        parser.error("Set SMOKE_EVALUATOR_KEY in the environment to use --llm.")
     started = time.monotonic()
     with httpx.Client(base_url=args.base.rstrip("/"), timeout=90) as client:
-        checks = Smoke(client, analyst, approver, prefix=args.prefix).run(use_llm=args.llm)
+        checks = Smoke(client, analyst, approver, prefix=args.prefix, evaluator_key=evaluator).run(use_llm=args.llm)
     for item in checks:
         label = ("PASS" if item.passed else "FAIL") if item.required else "INFO"
         print(f"{label}  {item.name}" + (f"  ({item.detail})" if item.detail else ""))

@@ -24,8 +24,8 @@
         <button type="button" data-role="analyst" aria-pressed="true">Analyst</button>
         <button type="button" data-role="approver" aria-pressed="false">Approver</button>
       </div>
-      <label class="switch" title="Turn off to use the fixed analysis plan">
-        <input type="checkbox" id="use-llm" checked> Use LLM
+      <label class="switch" title="Available with the evaluator key when configured">
+        <input type="checkbox" id="use-llm" disabled> Use LLM
       </label>
       <button id="theme" class="btn" type="button" aria-pressed="false">Dark</button>
       <button id="access-button" class="btn" type="button" hidden>Choose access</button>
@@ -62,10 +62,10 @@
           <h2 id="dataset-title">Data source</h2>
           <label class="visually-hidden" for="dataset-select">Choose a dataset</label>
           <select id="dataset-select" class="input dataset-select">
-            <option value="dispatch">Dispatch simulation</option>
+            <option value="dispatch">Fictional dispatch simulation</option>
             <option value="historical">Historical Olist orders</option>
-            <option value="upload">Analyze a CSV in this browser</option>
-            <option value="uploaded">Import CSV for agent analysis</option>
+            <option value="upload">Uploaded CSV · browser only</option>
+            <option value="uploaded">Uploaded delivery CSV · agent analysis</option>
           </select>
           <p class="dataset-name" id="dataset-name">Bengaluru dispatch simulation</p>
           <dl class="dataset-meta" id="dataset-window">
@@ -89,7 +89,8 @@
               <details id="new-import" class="upload-format">
                 <summary>Import a new CSV</summary>
                 <div class="view import-form">
-                  <p class="hint">Preview sends the file to the workspace. The service stores mapped fields after you save. Choose the browser-only CSV view when you want to keep data on this device.</p>
+                  <p class="hint">Preview sends the file to the workspace for validation. Saving stores the mapped delivery fields. Use <strong>Uploaded CSV · browser only</strong> to keep your data in this tab.</p>
+                  <p class="hint">Required columns are an order ID, a promised delivery date, and an actual delivery date. Leave individual actual dates blank for open shipments.</p>
                   <div class="field"><label class="label" for="agent-csv">CSV for agent analysis</label><input id="agent-csv" class="input upload-file" type="file" accept=".csv,text/csv"></div>
                   <div class="field"><label class="label" for="import-name">Dataset name</label><input id="import-name" class="input" maxlength="80" placeholder="October deliveries"></div>
                   <div class="upload-actions"><button id="preview-import" class="btn" type="button">Preview mapping</button><a class="upload-link" href="/static/import-example.csv" download>Download example CSV</a></div>
@@ -207,7 +208,7 @@
               </div>
               <dl id="upload-metrics" class="upload-metrics"></dl>
               <figure id="upload-trend" class="dataset-trend" hidden></figure>
-              <p id="upload-coverage" class="muted"></p>
+                <p id="upload-coverage" class="muted"></p>
               <details id="upload-rate-method" class="upload-format">
                 <summary>How the rate is calculated</summary>
                 <p>A delivery is late when its delivery date is after its promised date. The late rate divides late orders by delivered orders. Delivery on the promised date counts as on time.</p>
