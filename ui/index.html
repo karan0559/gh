@@ -54,7 +54,7 @@
     <main class="main" id="main" tabindex="-1">
       <div id="view-ask" class="view">
         <div class="workspace-head">
-          <h1>Delivery analysis</h1>
+          <h1 id="analysis-title">Delivery analysis</h1>
           <p class="intro" id="analysis-intro">Investigate delivery issues, inspect the evidence, and prepare reports for approval.</p>
         </div>
         <div class="analysis-grid">
@@ -64,7 +64,7 @@
           <select id="dataset-select" class="input dataset-select">
             <option value="dispatch">Dispatch simulation</option>
             <option value="historical">Historical Olist orders</option>
-            <option value="upload">Upload a delivery CSV</option>
+            <option value="upload">Analyze a CSV in this browser</option>
             <option value="uploaded">Import CSV for agent analysis</option>
           </select>
           <p class="dataset-name" id="dataset-name">Bengaluru dispatch simulation</p>
@@ -84,17 +84,23 @@
                 <p id="dataset-delete-note" class="hint">Deleting a dataset removes its normalized records. Existing reports and audit entries are retained.</p>
                 <div class="upload-actions" id="dataset-delete-confirm" hidden><button class="btn btn-danger" id="confirm-dataset-delete" type="button">Confirm deletion</button><button class="btn" id="cancel-dataset-delete" type="button">Cancel</button></div>
               </div>
+              <figure id="import-trend" class="dataset-trend" hidden></figure>
+              <div class="upload-actions"><button id="generate-import" class="btn" type="button">Create practice dataset</button></div>
               <details id="new-import" class="upload-format">
                 <summary>Import a new CSV</summary>
                 <div class="view import-form">
                   <p class="hint">Preview sends the file to the workspace. The service stores mapped fields after you save. Choose the browser-only CSV view when you want to keep data on this device.</p>
                   <div class="field"><label class="label" for="agent-csv">CSV for agent analysis</label><input id="agent-csv" class="input upload-file" type="file" accept=".csv,text/csv"></div>
                   <div class="field"><label class="label" for="import-name">Dataset name</label><input id="import-name" class="input" maxlength="80" placeholder="October deliveries"></div>
-                  <div class="field"><label class="label" for="import-date-order">Date order</label><select id="import-date-order" class="input"><option value="auto">ISO or unambiguous dates</option><option value="day_first">Day first</option><option value="month_first">Month first</option></select></div>
                   <div class="upload-actions"><button id="preview-import" class="btn" type="button">Preview mapping</button><a class="upload-link" href="/static/import-example.csv" download>Download example CSV</a></div>
                   <div id="import-preview" class="view" hidden>
-                    <h3>Map file columns</h3><p class="hint">Order ID and both date columns are required. The delivery date may be blank for an individual order.</p>
-                    <div id="import-mapping" class="mapping-grid"></div>
+                    <p id="detected-import" class="hint"></p>
+                    <details id="adjust-import" class="upload-format">
+                      <summary>Review or change detected columns</summary>
+                      <p class="hint">The agent needs Order ID and both delivery date columns. Individual delivery dates can be blank.</p>
+                      <div class="field"><label class="label" for="import-date-order">Date order</label><select id="import-date-order" class="input"><option value="auto">Automatic</option><option value="day_first">Day first</option><option value="month_first">Month first</option></select></div>
+                      <div id="import-mapping" class="mapping-grid"></div>
+                    </details>
                     <div id="import-quality" class="view"></div>
                     <button id="save-import" class="btn btn-primary" type="button" disabled>Save dataset</button>
                   </div>
@@ -117,7 +123,7 @@
               </div>
             </div>
             <div class="upload-actions" id="follow-up-state" hidden><p class="hint">Uses the previous investigation’s metric or dates where omitted.</p><button id="cancel-follow-up" class="btn" type="button">Clear follow-up</button></div>
-            <p id="report-delivery-mode" class="hint report-mode">Approval required · Demo outbox</p>
+            <p id="report-delivery-mode" class="hint report-mode">Approval required · Demo outbox only</p>
           </form>
 
         <section id="welcome" class="view" aria-labelledby="welcome-title">
@@ -168,21 +174,23 @@
           <section id="upload-workbench" class="view" aria-labelledby="upload-title" hidden>
             <form id="delivery-upload" class="ask">
               <div>
-                <h2 id="upload-title">Analyze a delivery CSV</h2>
-                <p class="muted">Check on-time performance from your own orders. Your file stays in this tab.</p>
+                <h2 id="upload-title">Explore a sales or delivery CSV</h2>
+                <p class="muted">See the metrics and monthly trend that your data supports. The file stays in this tab.</p>
               </div>
               <div class="field">
-                <label for="delivery-file" class="label">Delivery CSV</label>
+                <label for="delivery-file" class="label">Sales or delivery CSV</label>
                 <input id="delivery-file" class="input upload-file" type="file" accept=".csv,text/csv" aria-describedby="upload-requirements">
-                <p class="hint" id="upload-requirements">UTF-8 CSV with one row per order. Limit 5 MB and 10,000 orders.</p>
+                <p class="hint" id="upload-requirements">UTF-8 CSV, up to 5 MB and 10,000 records.</p>
               </div>
+              <div id="upload-date-choice" class="field" hidden><label class="label" for="upload-date-order">Date order</label><select id="upload-date-order" class="input"><option value="auto">Automatic</option><option value="month_first">Month first (MM/DD/YYYY)</option><option value="day_first">Day first (DD/MM/YYYY)</option></select></div>
               <details class="upload-format">
-                <summary>Required columns and date format</summary>
-                <p>Include <code>order_id</code>, <code>promised_date</code>, and <code>delivered_date</code>. Use <code>YYYY-MM-DD</code> and leave the delivery date blank when it is unknown. Add <code>destination</code> for a breakdown.</p>
+                <summary>Supported CSV fields</summary>
+                <p>Sales exports can include Order Date, Total Revenue, Total Profit and Units Sold. Delivery exports need an order identifier, a promised date and an actual delivery date column. Leave an actual delivery date blank if the order is still open.</p>
               </details>
               <div class="upload-actions">
                 <button id="analyze-upload" class="btn btn-primary" type="submit" disabled>Analyze CSV</button>
                 <button id="sample-upload" class="btn" type="button">Use sample data</button>
+                <button id="generate-upload" class="btn" type="button">Generate practice data</button>
                 <a class="upload-link" href="/static/delivery-template.csv" download>Download CSV template</a>
               </div>
               <p id="upload-status" class="hint" role="status" hidden></p>
@@ -198,8 +206,9 @@
                 <button id="clear-upload" class="btn" type="button">Clear data</button>
               </div>
               <dl id="upload-metrics" class="upload-metrics"></dl>
+              <figure id="upload-trend" class="dataset-trend" hidden></figure>
               <p id="upload-coverage" class="muted"></p>
-              <details class="upload-format">
+              <details id="upload-rate-method" class="upload-format">
                 <summary>How the rate is calculated</summary>
                 <p>A delivery is late when its delivery date is after its promised date. The late rate divides late orders by delivered orders. Delivery on the promised date counts as on time.</p>
               </details>
@@ -285,6 +294,8 @@
   </dialog>
 
   <script src="/static/app.js" defer></script>
+  <script src="/static/csv-insights.js" defer></script>
+  <script src="/static/dataset-overview.js" defer></script>
   <script src="/static/delivery-upload.js" defer></script>
   <script src="/static/workspace-import.js" defer></script>
 </body>

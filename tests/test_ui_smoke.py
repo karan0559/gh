@@ -92,12 +92,14 @@ def test_workspace_csv_import_follow_up_chart_and_export(page, base_url):
     page.locator("#agent-csv").set_input_files(Path("ui/import-example.csv").resolve())
     page.get_by_role("button", name="Preview mapping").click()
     page.locator("#import-preview").wait_for()
+    assert not page.locator("#adjust-import").evaluate("node => node.open")
     assert page.get_by_label("Order ID", exact=False).input_value() == "Tracking Number"
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     table = page.get_by_role("region", name="Normalized preview")
     assert table.evaluate("node => node.scrollWidth > node.clientWidth")
     page.get_by_role("button", name="Save dataset").click()
     page.locator("#agent-workbench").wait_for()
+    assert page.get_by_role("img", name="Monthly late-delivery rate", exact=False).is_visible()
     ask(page, "Why did shipment performance decline last month?")
     assert "75.00%" in page.locator("#summary").inner_text()
     assert "25.00%" in page.locator("#answer-comparison").inner_text()
@@ -205,7 +207,7 @@ def test_delivery_csv_runs_in_browser_without_sign_in(page, base_url):
     with page.expect_response("**/v1/config"):
         page.goto(base_url + "/?dataset=upload")
     assert page.get_by_label("Choose a dataset").input_value() == "upload"
-    file = page.get_by_label("Delivery CSV", exact=True)
+    file = page.get_by_label("Sales or delivery CSV", exact=True)
     file.wait_for()
     assert not page.locator("dialog[open]").count()
     assert not page.get_by_role("button", name="Prepare report").is_visible()
@@ -247,8 +249,46 @@ def test_delivery_csv_runs_in_browser_without_sign_in(page, base_url):
     assert page.locator("#upload-metrics dd").all_text_contents() == ["1", "0", "0", "—"]
     assert not page.locator("#upload-breakdown").is_visible()
     page.get_by_role("button", name="Use sample data").click()
-    page.get_by_text("40%", exact=True).wait_for()
+    page.locator("#upload-metrics").get_by_text("40%", exact=True).wait_for()
     assert page.locator("#upload-metrics dd").all_text_contents() == ["12", "10", "4", "40%"]
+
+
+@pytest.mark.parametrize("base_url", [False], indirect=True)
+def test_sales_csv_automatically_charts_available_metrics_in_browser(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/?dataset=upload")
+    requests = []
+    page.on("request", lambda request: requests.append(request.method))
+    file = page.locator("#delivery-file")
+    csv = (
+        "Country,Order Date,Order ID,Ship Date,Units Sold,Total Revenue,Total Profit\n"
+        "India,09/14/2026,1,09/17/2026,2,111.11,25\n"
+        "India,10/03/2026,2,10/04/2026,3,222.22,50\n"
+    )
+    file.set_input_files({"name": "100 Sales Records.csv", "mimeType": "text/csv", "buffer": csv.encode()})
+    page.get_by_role("heading", name="Sales overview").wait_for()
+    assert page.locator("#upload-metrics dd").all_text_contents() == ["2", "333.33", "75.00", "5"]
+    assert "both promised and actual delivery dates" in page.locator("#upload-coverage").inner_text()
+    assert page.get_by_role("img", name="Monthly revenue", exact=False).is_visible()
+    page.get_by_text("View monthly values", exact=True).click()
+    assert "222.22" in page.locator("#upload-trend table").inner_text()
+    assert all(method == "GET" for method in requests)
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    assert axe_violations(page) == []
+    page.get_by_role("button", name="Generate practice data").click()
+    page.get_by_role("heading", name="Delivery performance").wait_for()
+    assert page.locator("#upload-metrics dd").first.inner_text() == "360"
+    assert page.get_by_role("img", name="Monthly late-delivery rate", exact=False).is_visible()
+
+
+def test_can_create_a_workspace_dataset_without_a_file_or_mapping(page, base_url):
+    page.goto(base_url + "/?dataset=uploaded")
+    page.get_by_role("button", name="Create practice dataset").click()
+    page.get_by_text("Practice dataset created.", exact=False).wait_for()
+    assert "360 orders" in page.locator("#dataset-source").inner_text()
+    assert page.get_by_role("img", name="Monthly late-delivery rate", exact=False).is_visible()
+    ask(page, "Show the monthly delivery performance trend.")
+    assert page.locator("#answer-comparison meter").count() >= 2
 
 
 @pytest.mark.parametrize("base_url", [False], indirect=True)

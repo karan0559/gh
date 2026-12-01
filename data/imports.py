@@ -66,6 +66,12 @@ class ImportedOrder(BaseModel):
     cancelled: bool = False
 
 
+class ImportMonth(BaseModel):
+    month: str
+    delivered: int = 0
+    late: int = 0
+
+
 class ImportProfile(BaseModel):
     first: date
     last: date
@@ -75,6 +81,7 @@ class ImportProfile(BaseModel):
     orders: int
     delivered: int
     late: int
+    monthly: list[ImportMonth] = Field(default_factory=list)
 
     @property
     def window(self) -> DataWindow:
@@ -150,6 +157,20 @@ def normalize_date(value: str, order: DateOrder) -> date:
     return date(year, second, first) if day_first else date(year, first, second)
 
 
+def _infer_date_order(rows: list[tuple[int, list[str]]], positions: dict[UploadField, int]) -> DateOrder:
+    date_positions = [index for field, index in positions.items() if field.endswith("_date")]
+    conventions: set[DateOrder] = set()
+    for _, row in rows:
+        for index in date_positions:
+            if index < len(row) and (match := NUMERIC_DATE.fullmatch(row[index])):
+                first, second = int(match[1]), int(match[2])
+                if first > 12 >= second:
+                    conventions.add("day_first")
+                if second > 12 >= first:
+                    conventions.add("month_first")
+    return next(iter(conventions)) if len(conventions) == 1 else "auto"
+
+
 def _column_quality(columns: list[str], rows: list[tuple[int, list[str]]]) -> dict[str, dict[str, int | str]]:
     result: dict[str, dict[str, int | str]] = {}
     for position, column in enumerate(columns):
@@ -206,6 +227,7 @@ def inspect_import(source: ImportInput) -> tuple[ImportPreview, list[ImportedOrd
     seen: set[str] = set()
     positions = {field: columns.index(column) for field, column in mapping.items() if column is not None}
     if not missing:
+        order = _infer_date_order(rows, positions) if source.date_order == "auto" else source.date_order
         for line, row in rows:
             try:
                 if len(row) != len(columns):
@@ -218,13 +240,22 @@ def inspect_import(source: ImportInput) -> tuple[ImportPreview, list[ImportedOrd
                     duplicates += 1
                     raise ValueError("Duplicate order ID. Keep one row per order.")
                 seen.add(order_id)
-                normalized.append(_normal_row(values, source.date_order))
+                normalized.append(_normal_row(values, order))
             except ValueError as error:
                 invalid += 1
                 if len(issues) < 8:
                     issues.append(f"Line {line}: {error}")
     profile = None
     if normalized:
+        months: dict[str, ImportMonth] = {}
+        for order_row in normalized:
+            month = order_row.cohort.isoformat()[:7]
+            if month not in months:
+                months[month] = ImportMonth(month=month)
+            counts = months[month]
+            if order_row.delivered is not None:
+                counts.delivered += 1
+                counts.late += int(order_row.delivered > order_row.promised)
         dimensions = tuple(
             cast(Dimension, dim) for dim in ("destination", "category") if any(getattr(row, dim) for row in normalized)
         )
@@ -240,8 +271,9 @@ def inspect_import(source: ImportInput) -> tuple[ImportPreview, list[ImportedOrd
             metrics=tuple(metrics),
             dimensions=dimensions,
             orders=len(normalized),
-            delivered=sum(row.delivered is not None for row in normalized),
-            late=sum(row.delivered is not None and row.delivered > row.promised for row in normalized),
+            delivered=sum(counts.delivered for counts in months.values()),
+            late=sum(counts.late for counts in months.values()),
+            monthly=[months[month] for month in sorted(months)[-24:]],
         )
     return ImportPreview(
         columns=columns,

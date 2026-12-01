@@ -22,8 +22,9 @@ simulation and can also switch to Olist. **Try a live comparison** opens `/try` 
 Private workspaces can send an approved report to a configured inbox. [Setup](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
 
 **Import CSV for agent analysis** maps a delivery export, shows data quality and a preview, and saves the normalized
-records to the workspace. Ask a question, inspect its evidence, follow up, and prepare or export a report. The
-**Upload a delivery CSV** option still provides a browser-only summary. [CSV workflow](#analyze-a-delivery-csv)
+records to the workspace. See the monthly delivery trend, then ask a question, inspect its evidence, follow up,
+and prepare or export a report. **Analyze a CSV in this browser** shows immediate charts from recognized sales or
+delivery fields. [CSV workflow](#analyze-a-delivery-csv)
 
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
@@ -149,6 +150,11 @@ See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat m
    when it is mapped, otherwise by promised date. Reports display coverage and evidence about the mapped fields.
 5. Export the verified report via **Download report CSV** or **Print or save PDF**. **Prepare report** starts
    an approval. Deleting a dataset removes its normalized rows. Earlier reports and audit entries are retained.
+
+Use **Create practice dataset** in the workspace to generate 360 fictional deliveries across six completed months.
+It saves the data and shows a monthly lateness trend in one step. For a quick check with a sales export, choose
+**Analyze a CSV in this browser**. Recognized columns such as Order Date, Total Revenue, Total Profit and Units
+Sold provide a revenue or record-count chart and totals. Lateness requires promised and actual delivery dates.
 
 The workspace import sends the file to the service for validation. Only normalized dates, short operational group
 labels, and delivery flags are stored. Use de-identified exports. Private LLM mode can share aggregate results and

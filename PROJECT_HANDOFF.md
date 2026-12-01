@@ -17,7 +17,7 @@ The CSV-to-agent, export, and monitoring features were validated locally. After 
 | Capability | Implementation and verification |
 | --- | --- |
 | First visit | The guided scenario uses 1,749 fictional Bengaluru dispatch orders. Guests can switch roles within their own browser workspace. Historical analysis uses 99,441 anonymized Olist orders. |
-| CSV ingestion | UTF-8 files with unfamiliar headers can be previewed and mapped. Validation reports missing fields, date ambiguity, duplicate IDs and malformed rows. Choose **Import CSV for agent analysis** to use the workspace workflow. The **Upload a delivery CSV** source keeps quick analyses on the device. |
+| CSV ingestion | Workspace delivery imports detect common fields and date conventions, report validation issues, and show a monthly trend after saving. **Create practice dataset** generates and saves fictional shipments without a file. **Analyze a CSV in this browser** shows sales or delivery charts on the device. |
 | Agent workflow | LangGraph retrieves guidance, plans and executes governed tools, reflects, drafts, and verifies claims against evidence. A configured private model can replan within limits. Guests use the fixed playbook. The scripted-provider test exercised replanning after a denied tool step. |
 | Investigations | Imported data supports KPI questions, period and segment comparisons, grouped trends, and lateness-change contributions when the relevant fields exist. Evidence links explain where the change occurred. Recommendations suggest what an operator should verify next. |
 | Reports | Verified runs offer charts, downloadable CSV, browser print or save to PDF, and follow-up questions. Reports submitted for delivery include the evidence references and enter the approval queue. |
