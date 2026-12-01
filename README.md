@@ -29,7 +29,7 @@ delivery fields. [CSV workflow](#analyze-a-delivery-csv)
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
 A pending approval survived local container replacement on a named volume and produced one mock email after approval.
-The final verification branch is held pending the live-model evaluation. The baseline passed 805 tests and the app regression run passed 807. The new frozen deterministic evaluation passed 15 of 15 after fixing grouped-query recovery. Raw dispatch and import rates agreed with the chat, chart, evidence, CSV download, and approval draft. [Final verification and commands](docs/FINAL_VERIFICATION.md)
+The final verification branch is held after the live Groq run scored 10 of 15. The baseline passed 805 tests and the app regression run passed 807. The frozen deterministic evaluation passed 15 of 15 after fixing grouped-query recovery. Raw dispatch and import rates agreed with the chat, chart, evidence, CSV download, and approval draft. [Final verification and commands](docs/FINAL_VERIFICATION.md)
 
 ![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
 

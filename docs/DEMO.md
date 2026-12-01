@@ -16,7 +16,7 @@ Use the final verification branch locally while the release is held. Start the a
 10. **Create a draft.** In the separate guest session, start as analyst and prepare a dispatch report. Show the pending approval and empty demo outbox.
 11. **Approve and audit.** Switch to guest approver. Review and approve the report. Show one message in the demo outbox and the matching decision in the audit log.
 12. **Show restart behavior.** Explain that the pending-approval test retained both local SQLite databases and delivered one mock message after approval. Free Render can discard that state. [Restart evidence](FINAL_VERIFICATION.md#restart-test)
-13. **Close with the evaluation.** Show the frozen deterministic result of 15 of 15, including the recovered grouping failure, then state the live-model result separately. Invite the evaluator to choose a question or inspect the traces. [Final verification](FINAL_VERIFICATION.md)
+13. **Close with the evaluation.** Show the deterministic result of 15 of 15 and the full Groq result of 10 of 15. Explain the evidence-ID and completeness checks, and invite the evaluator to inspect the traces. [Final verification](FINAL_VERIFICATION.md)
 
 ## Public walkthrough
 
