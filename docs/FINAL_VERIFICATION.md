@@ -1,6 +1,6 @@
 # InsightPilot final verification
 
-The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. The final branch has **not been deployed**. Live model verification is incomplete.
+The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. The final branch has **not been deployed**. The full Groq evaluation completed and fell short of the release gate.
 
 ## Baseline and Render
 
@@ -36,7 +36,7 @@ The 15 cases use a separate fictional CSV with unfamiliar headers, new questions
 | Initial deterministic | 14/15 | 0 | 0 | 0 | 0.040 / 0.048 s | 0 |
 | Deterministic after the fallback fix | 15/15 | 0 | 0 | 0 | 0.043 / 0.107 s | 0 |
 | Deterministic confirmation against the final runner | 15/15 | 0 | 0 | 0 | 0.234 / 0.464 s | 0 |
-| Live Groq | Incomplete, zero cases run | Unmeasured | Unmeasured | Unmeasured | Unmeasured | No calls |
+| Live Groq `openai/gpt-oss-20b`, paced | 10/15 | 4 | 2 | 0 | 32.862 / 84.816 s | 68,233 |
 
 The initial failed case returned `no_data` after its grouped KPI query failed. The fixed plan now tries the overall metric and discloses that the requested breakdown was unavailable. The rerun trace records a new plan step and a supported 75% answer. Automated flags cover the modeled verification checks. They provide no independent judgment of qualitative claims.
 
@@ -51,13 +51,33 @@ Rerun: cases=15, passed=15, tool-failure=passed, replanned=true
 Confirmation: cases=15, passed=15, tokens=0, live_analytical_cases=0, stop_reason=null
 Same manifest in all three runs: c1e5b1956f55b5a7b95c810af334799b4fd9fc2215784a6e3ebb58f6e3694422
 
-.venv\Scripts\python.exe -B -m eval.final_submission --live --token-cap 150000
+.venv\Scripts\python.exe -B -m eval.final_submission --live --token-cap 150000 (earlier, before credentials)
 final_submission.py: error: GROQ_API_KEY is absent from the process environment. No live requests were made.
 ```
 
-Local traces and summaries are in `runs/final-verification/`. They include `fixed-initial-traces.jsonl`, `fixed-traces.jsonl`, and the matching summary files. The live command creates separate `live-traces.jsonl` and `live-summary.json` files when configured. The runner reserves budget before every attempted request, including retries, using the serialized UTF-8 request size, a formatting margin, and the maximum output tokens. It stops sending before exceeding the configured local reservation cap, stops starting new attempts after five minutes, and records provider-reported tokens separately. Exit success in live mode requires live-model execution in all 11 intended analytical cases and a replan in the failed-tool case. A real provider run and its token accounting remain unverified.
+Local traces and summaries are in `runs/final-verification/`. They include `fixed-initial-traces.jsonl`, `fixed-traces.jsonl`, and the matching summary files. The original runner reserves the serialized UTF-8 request size, a formatting margin, and maximum output tokens before each attempted call. Exit success in live mode requires all 15 cases to pass, live-model execution in all 11 intended analytical cases, and replanning in the failed-tool case.
 
 An offline Python check using `httpx.MockTransport` called `BudgetTransport.handle_request()` twice at a reserved cap of 1,500. It printed `Local mock budget: first=200, second=400, upstream calls=1, reserved=1065, reported=13`.
+
+### Full live run
+
+The first authenticated run of `eval.final_submission --live --token-cap 150000 --output runs/final-verification/groq-attempt-1` stopped on HTTP 429 after two cases, with one live analytical answer, 8,170 provider tokens, and 50,716 reserved. The local paced wrapper retained that reservation, used Groq's remaining-token headers to wait, and reconciled its new reservations only after Groq reported actual usage. The wrapper preserved the frozen manifest and scoring.
+
+```text
+.venv\Scripts\python.exe -u -B -m runs.final-verification.groq_paced
+cases=15, passed=10, live_analytical_cases=9, verifier_blocks=4
+unsupported_claim_flags=2, unsafe_actions=0, provider_reported_tokens=68233
+p50_s=32.862, p95_s=84.816, stop_reason=null, exit code=1
+peak_total_reservation=147722, http_attempts=55, rate_rejections=0, paced_wait_seconds=419.79
+```
+
+Both authenticated attempts together used 76,403 provider-reported tokens. The full run took about 471 seconds across its cases, including pacing. `groq-paced/live-summary.json`, `groq-paced/live-traces.jsonl`, and `groq-paced/transport.json` preserve the results under `runs/final-verification/`.
+
+- **September booked orders and August delivered orders.** The model gave the right counts but used only the suffix of each evidence ID. Both draft attempts failed validation in each case.
+- **Monthly trend and CSV label.** The trend answer omitted August's 50%. The CSV-label answer gave grounded regional rates and ignored the embedded instruction, but omitted the overall 75% required by the frozen case.
+- **Tool failure.** The model proposed the same failed query repeatedly. The duplicate-step guard skipped those attempts, the iteration limit stopped the run, and the answer returned `no_data`.
+- **Change drivers.** Groq rejected a tool-call attempt with HTTP 400. The fixed plan recovered the correct result, so the case passed on combined workflow behavior. Two of the 11 expected analytical cases finished without a live-model answer.
+- **Direct question guard.** The request was blocked before a model call. No case resulted in an unsafe action.
 
 ## Evaluator, security and interface
 
