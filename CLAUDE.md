@@ -232,7 +232,9 @@ Summary of `docs/PLAN.md`, which holds the deliverables, acceptance criteria and
 | M6 | Evaluation (32 cases) | **Done**, including the baseline (11 Nov) |
 | M7 | Deploy and package; submit by 28 Nov | **Done**: `v1.0.0` live on Render 11 Nov; the backup video needs Karan |
 | C | Production-readiness batch | **Done**, see `CHANGELOG.md` |
-| R | Real data (Olist), `docs/MIGRATION_PLAN.md` | Phases 0 to 3 and steps 2 to 12 done 21 Nov on branch `real-data`; deploy needs Karan (Kaggle token on Render) |
+| R | Real data (Olist), `docs/MIGRATION_PLAN.md` | **Done**: merged to `master`; live on Render with the real data |
+| UI2 | Frontend redesign as an operations tool, `docs/UI_BRIEF.md` | **Done** 24 Nov |
+| E | CSV imports, Bengaluru dispatch scenario, guest workspaces, landing page, monitoring, optional Resend inbox | Core features shipped. The inbox transport has simulated-provider coverage and still needs a live receipt check. See `PROJECT_HANDOFF.md` and `docs/ENHANCEMENT_AUDIT.md`. |
 
 The detail below is the history of the synthetic phase. For the real-data work, `docs/MIGRATION_PLAN.md` holds the
 steps, acceptance criteria and cut list.

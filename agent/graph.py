@@ -475,6 +475,16 @@ class AgentNodes:
                     error_message="This tool input exceeds the imported dataset capabilities.",
                     why=step.why,
                 )
+            elif not profile and import_analysis.uses_import_fields(step):
+                call = ToolCall(
+                    tool=step.tool,
+                    args={},
+                    ok=False,
+                    error_code="dimension_unavailable",
+                    error_message="These destination and category dimensions are for imported CSV data. "
+                    "For location or seller breakdowns on this dataset, use customer_state, seller_state or seller.",
+                    why=step.why,
+                )
             else:
                 call = execute_with_retries(
                     self.deps.db_path, step.tool, step.args, step.why, self._injector(state, step)

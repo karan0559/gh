@@ -735,12 +735,13 @@ function downloadReport(run) {
   const cited = new Set(response.findings.flatMap((item) => item.evidence));
   for (const call of run.tool_calls) {
     if (!call.ok || !cited.has(call.evidence_id)) continue;
-    const { period, period_a, period_b, total, rows: groups, unit } = call.result;
+    const { period, period_a, period_b, total, rows: groups = [], unit } = call.result;
     if (call.tool === "compare_periods") {
       rows.push(["Period result", `${periodLabel(period_a)}: ${valueText(total.value_a, unit)}`, call.evidence_id],
         ["Period result", `${periodLabel(period_b)}: ${valueText(total.value_b, unit)}`, call.evidence_id]);
     } else if (call.tool === "compute_metric") {
-      rows.push(["Period result", `${periodLabel(period)}: ${valueText(total.value, unit)}`, call.evidence_id]);
+      // A metric result carries its overall figure in `value`; only comparisons have a `total` row.
+      rows.push(["Period result", `${periodLabel(period)}: ${valueText(call.result.value, unit)}`, call.evidence_id]);
       for (const group of groups.slice(0, 12)) {
         rows.push(["Group result", `${group.group}: ${valueText(group.value, unit)}`, call.evidence_id]);
       }

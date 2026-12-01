@@ -68,9 +68,8 @@ dropping them ([16 decisions](docs/DATA_DECISIONS.md), [profile](docs/DATA_PROFI
 | H3 A few sellers cause most late deliveries | Weak | the 54 worst sellers hold 11.4% of late deliveries |
 | H4 Freight share or distance relate to delays | Distance weak; freight share not supported | late rate 4.6% to 9.79% across distance quintiles; r = 0.007 for freight share |
 
-So the agent answers an operations manager: where lateness is concentrated, whether time is lost at the seller or in
-transit, and how it is trending. It says where and when, never why: the data does not record causes such as carrier
-capacity or weather. It must not claim the unsupported hypotheses.
+The agent shows where lateness is concentrated, how rates change over time, and how recorded seller handovers and
+transit durations differ across groups. Operational causes such as carrier capacity or weather require separate evidence.
 
 ## How it works
 

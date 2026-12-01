@@ -241,3 +241,107 @@ def test_monitor_queues_one_investigation_for_approval(tmp_path, olist_db_path):
     repeated = client.post("/v1/monitor/check", headers=ANALYST, json=body).json()
     assert repeated["status"] == "already_queued" and repeated["request_id"] == result["request_id"]
     assert client.get("/v1/outbox", headers=ANALYST).json() == []
+
+
+# "May" and import-only fields (found in the 1 Dec review)
+
+
+def _profile():
+    preview, _ = inspect_import(ImportInput(csv_text=EXAMPLE))
+    assert preview.profile
+    return preview.profile
+
+
+def test_may_is_a_month_only_where_a_date_belongs():
+    from agent.entities import extract_entities
+    from agent.import_analysis import enrich
+
+    profile = _profile()
+    labels = {
+        question: [
+            period.label for period in enrich(extract_entities(question, profile.window), question, profile).periods
+        ]
+        for question in (
+            "May I see the late-delivery rate by destination?",
+            "What were the late-delivery rates and may I see the breakdown?",
+            "Why did deliveries decline in may?",
+            "Compare May 2026 with October",
+            "Compare May and October",
+            "Compare last month with May",
+            "Compare in May with October 2026",
+            "Email the October 2026 late-delivery report to may@marketplace.example.",
+        )
+    }
+    assert labels["May I see the late-delivery rate by destination?"] == []
+    assert labels["What were the late-delivery rates and may I see the breakdown?"] == []
+    assert labels["Why did deliveries decline in may?"] == ["May 2026"]
+    assert labels["Email the October 2026 late-delivery report to may@marketplace.example."] == ["Oct 2026"]
+    assert all(
+        set(periods) == {"May 2026", "Oct 2026"}
+        for question, periods in labels.items()
+        if question.startswith("Compare")
+    )
+
+
+def test_steps_using_import_only_fields_are_recognised():
+    from agent.import_analysis import uses_import_fields
+    from agent.schemas import PlannedStep
+
+    def step(**args):
+        return PlannedStep(tool="compute_metric", args={"metric": "late_delivery_rate", "period": OCTOBER, **args})
+
+    assert uses_import_fields(step(group_by="destination"))
+    assert uses_import_fields(step(filters={"category": "Express"}))
+    assert uses_import_fields(PlannedStep(tool="explain_rate_change", args={"dimension": "category"}))
+    assert not uses_import_fields(step(group_by="customer_state", filters={"customer_state": "SP"}))
+    assert not uses_import_fields(step(group_by=["customer_state"], dimension={"unexpected": "category"}))
+
+
+class DestinationOnOlistProvider:
+    """Asks for an import-only grouping on the Olist data, then replans after the typed refusal."""
+
+    name = "scripted-olist"
+    Q1 = {"start": "2018-01-01", "end": "2018-03-31"}
+
+    def model_for(self, tier: str) -> str:
+        return f"scripted-{tier}"
+
+    def complete(self, messages, tier, max_tokens) -> LLMReply:
+        system, question = (part["content"] for part in messages)
+        if "Brazilian state code" in system:
+            value = {"intent": "kpi_lookup", "confidence": 0.9, "metric": "late_delivery_rate"}
+        elif "Draft" in system or "Assumptions to state" in question:
+            tool = re.search(r"compute_metric#[0-9a-f]{8}", question)
+            assert tool
+            value = {
+                "summary": "See the evidence.",
+                "findings": [{"claim": "See the evidence.", "evidence": [tool[0]]}],
+            }
+        elif "Reflect:" in question and "dimension_unavailable" not in question:
+            value = {"done": True}
+        else:
+            group = "customer_state" if "dimension_unavailable" in question else "destination"
+            args = {"metric": "late_delivery_rate", "period": self.Q1, "group_by": group}
+            value = {"steps": [{"tool": "compute_metric", "args": args}]}
+        return LLMReply(
+            text=json.dumps(value),
+            provider=self.name,
+            model=self.model_for(tier),
+            prompt_tokens=20,
+            completion_tokens=10,
+        )
+
+
+def test_import_only_fields_get_a_typed_refusal_on_the_olist_data(olist_db_path):
+    record = run_question(
+        "What was the late-delivery rate by state in Q1 2018?",
+        AgentDeps(olist_db_path, provider=DestinationOnOlistProvider()),
+        "r-olist-destination",
+    )
+    refused = [call for call in record.tool_calls if call.error_code == "dimension_unavailable"]
+    assert refused and "imported CSV" in (refused[0].error_message or "")
+    assert not any("no such column" in (call.error_message or "") for call in record.tool_calls)
+    assert any(
+        call.tool == "compute_metric" and call.ok and call.args["group_by"] == "customer_state"
+        for call in record.tool_calls
+    )
