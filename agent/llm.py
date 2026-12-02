@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar, cast
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -41,7 +41,8 @@ MAX_ERROR_CHARS = 200
 # Groq refuses with HTTP 400 when JSON mode cannot parse the model's output. The prompt still asks for JSON, and
 # parse_json_object tolerates text around it, so one retry without JSON mode often succeeds.
 # gpt-oss can also try a native function call when a prompt lists tools, which Groq refuses the same way.
-JSON_MODE_FAILURES = ("Failed to generate JSON", "Failed to validate JSON", "but model called a tool")
+NATIVE_TOOL_REJECTION = "but model called a tool"
+JSON_MODE_FAILURES = ("Failed to generate JSON", "Failed to validate JSON", NATIVE_TOOL_REJECTION)
 
 
 class LLMError(Exception):
@@ -113,8 +114,23 @@ class OpenAICompatibleProvider:
             if reply is not None:
                 return reply
             json_failed = any(text in failure for text in JSON_MODE_FAILURES)
-            if json_failed and "response_format" in body and attempt < MAX_ATTEMPTS:
+            native_retry = (
+                NATIVE_TOOL_REJECTION in failure
+                and self.name == "groq"
+                and str(body["model"]).startswith("openai/gpt-oss-")
+                and body.get("reasoning_effort") != "low"
+            )
+            if attempt < MAX_ATTEMPTS and (native_retry or (json_failed and "response_format" in body)):
                 body = {key: value for key, value in body.items() if key != "response_format"}
+                if native_retry:
+                    body["reasoning_effort"] = "low"
+                    body["messages"] = [
+                        *cast(list[Message], body["messages"]),
+                        {
+                            "role": "user",
+                            "content": "Return only the requested JSON object without invoking tools.",
+                        },
+                    ]
                 continue
             if wait is None or wait > MAX_RETRY_WAIT_SECONDS or attempt == MAX_ATTEMPTS:
                 break

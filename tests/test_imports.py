@@ -7,11 +7,14 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agent.graph import AgentDeps, run_question
 from agent.llm import LLMReply
+from agent.registry import ToolCall, execute_with_retries
 from api.app import DEMO_KEYS, Settings, create_app
 from data.imports import ImportInput, inspect_import, materialize
 
@@ -153,7 +156,7 @@ class CorrectingProvider:
             tool = re.search(r"compute_metric#[0-9a-f]{8}", question)
             assert tool
             summary = "The October 2026 late-delivery rate was 75%."
-            value = {"summary": summary, "findings": [{"claim": summary, "evidence": [tool[0]]}]}
+            value = {"summary": summary, "findings": [{"claim": summary, "evidence": [tool[0].split("#")[1]]}]}
         elif "Reflect:" in question and "compute_metric#" in question:
             value = {"done": True}
         else:
@@ -187,6 +190,104 @@ def test_model_can_replan_after_a_denied_tool_step(tmp_path):
     assert record.response.status == "answered" and not record.response.needs_human_review
     assert any(call.error_code == "import_capability" for call in record.tool_calls)
     assert any(call.tool == "compute_metric" and call.ok for call in record.tool_calls)
+    assert record.response.findings[0].evidence[0].startswith("compute_metric#")
+
+
+class IncompleteKpiProvider:
+    name = "scripted-kpi"
+
+    def __init__(self, group_by: str, period: dict[str, str], partial: str, confidence: float = 0.9):
+        self.group_by, self.period, self.partial = group_by, period, partial
+        self.confidence = confidence
+
+    def model_for(self, tier: str) -> str:
+        return f"scripted-{tier}"
+
+    def complete(self, messages, tier, max_tokens) -> LLMReply:
+        system, question = (part["content"] for part in messages)
+        if "Imported groupings" in system:
+            value = {"intent": "kpi_lookup", "confidence": self.confidence, "metric": "late_delivery_rate"}
+        elif "Assumptions to state" in question:
+            tool = re.search(r"compute_metric#[0-9a-f]{8}", question)
+            assert tool
+            value = {"summary": self.partial, "findings": [{"claim": self.partial, "evidence": [tool[0]]}]}
+        else:
+            assert "Available operations:" in system and "run_sql" not in system
+            args = {"metric": "late_delivery_rate", "group_by": self.group_by, "period": self.period}
+            value = {"steps": [{"tool": "compute_metric", "args": args}]}
+        return LLMReply(json.dumps(value), self.name, self.model_for(tier), 20, 10)
+
+
+@pytest.mark.parametrize("group_by,fail_grouped", [("month", False), ("destination", False), ("destination", True)])
+def test_model_kpi_retains_needed_figures_and_recovers_from_a_repeated_failed_step(tmp_path, group_by, fail_grouped):
+    preview, rows = inspect_import(ImportInput(csv_text=EXAMPLE))
+    assert preview.profile
+    database = tmp_path / "facts.db"
+    materialize(database, json.dumps([row.model_dump(mode="json") for row in rows]))
+    period = OCTOBER
+    question = "Show the October 2026 late-delivery rate by region."
+    partial = "The October rate was 75%." if fail_grouped else "North had a 100% late-delivery rate."
+    if group_by == "month":
+        period = {"start": "2026-09-01", "end": "2026-10-31"}
+        question = "Show the late-delivery rate trend over time."
+        partial = "The October rate was 75%."
+
+    def execute(db, tool, args, why, inject_fault):
+        if fail_grouped and tool == "compute_metric" and args.get("group_by") == "destination":
+            return ToolCall(tool=tool, args=args, ok=False, error_code="unavailable", error_message="Test failure")
+        return execute_with_retries(db, tool, args, why, inject_fault)
+
+    with patch("agent.graph.execute_with_retries", side_effect=execute):
+        record = run_question(
+            question,
+            AgentDeps(
+                database,
+                provider=IncompleteKpiProvider(group_by, period, partial),
+                data_window=preview.profile.window,
+                import_profile=preview.profile,
+            ),
+            "r-import-kpi",
+        )
+    assert record.response.status == "answered" and record.response.mode == "llm"
+    assert not record.response.needs_human_review
+    supplemental = " ".join(finding.claim for finding in record.response.findings[1:])
+    assert "75.00%" in supplemental
+    if group_by == "month":
+        assert "25.00%" in supplemental
+    calls = [call for call in record.tool_calls if call.tool == "compute_metric"]
+    assert [call.ok for call in calls] == ([False, True] if fail_grouped else [True])
+    if fail_grouped:
+        assert not calls[-1].args.get("group_by") and "breakdown was unavailable" in supplemental
+        assert record.response.stop_reason == "goal_met"
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_short_import_follow_up_reuses_linked_analysis_scope(tmp_path, linked):
+    preview, rows = inspect_import(ImportInput(csv_text=EXAMPLE))
+    assert preview.profile
+    database = tmp_path / "facts.db"
+    materialize(database, json.dumps([row.model_dump(mode="json") for row in rows]))
+    record = run_question(
+        "And by category?",
+        AgentDeps(
+            database,
+            provider=IncompleteKpiProvider("category", OCTOBER, "The October rate was 75%.", confidence=0.55),
+            data_window=preview.profile.window,
+            import_profile=preview.profile,
+            previous_question="What was the late-delivery rate in October 2026?" if linked else None,
+        ),
+        "r-short-import-follow-up",
+    )
+    if not linked:
+        assert record.response.status == "needs_clarification"
+        assert not record.tool_calls
+        return
+    assert record.response.status == "answered" and record.response.mode == "llm"
+    assert "75%" in record.response.summary and not record.response.needs_human_review
+    assert any(
+        call.ok and call.args.get("group_by") == "category" and call.args.get("period") == OCTOBER
+        for call in record.tool_calls
+    )
 
 
 def test_concurrent_approval_records_only_one_decision(tmp_path, olist_db_path):

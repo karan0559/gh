@@ -39,7 +39,7 @@ from agent.llm import LLMError, LLMProvider, TokenUsage, ask_json
 from agent.registry import ToolCall, execute_tool, execute_with_retries, schema_hint
 from agent.schemas import Action, AgentResponse, Classification, Decision, Draft, Finding, PlannedStep, UsageSummary
 from agent.store import AppStore
-from agent.verify import Problem, Verification, verify_draft
+from agent.verify import Problem, Verification, resolve_evidence_ids, verify_draft
 from data.imports import ImportProfile
 from tools.dataset import DISPATCH_WINDOW, HISTORICAL_WINDOW, DataWindow
 from tools.email import SendEmailArgs, policy_problems
@@ -156,16 +156,10 @@ class AgentNodes:
 
     def _planning_system(self) -> str:
         if profile := self.deps.import_profile:
-            return (
-                prompts.planning_system(
-                    f"Imported delivery orders. Available metrics: {', '.join(profile.metrics)}. "
-                    f"Available dimensions: {', '.join(profile.dimensions) or 'none'}. "
-                    f"Periods use {profile.cohort}. Use destination or category for imported groups.",
-                    import_analysis.TOOLS,
-                )
-                .replace("real Olist data, Brazil", "a user-supplied delivery CSV")
-                .replace("Currency is BRL.", "")
-                + "\nAssessment and tool purpose appear in the workspace. Give brief public evidence summaries."
+            return prompts.planning_system(
+                f"Imported delivery orders. Available metrics: {', '.join(profile.metrics)}. "
+                f"Available dimensions: {', '.join(profile.dimensions) or 'none'}. Periods use {profile.cohort}.",
+                import_analysis.TOOLS,
             )
         if self._schema_hint is None:
             self._schema_hint = schema_hint(self.deps.db_path)
@@ -236,7 +230,17 @@ class AgentNodes:
         explicit_definition = by_rules.intent == "definition" and (
             _REPORT_RECIPIENTS.search(question) is not None or _bare_metric_definition(question, entities)
         )
-        if mode == "llm" and explicit_definition:
+        linked_breakdown = (
+            profile is not None
+            and previous is not None
+            and entities.metric is not None
+            and bool(entities.periods)
+            and entities.group_by in profile.dimensions
+            and import_analysis.SHORT_BREAKDOWN.fullmatch(question) is not None
+        )
+        if mode == "llm" and linked_breakdown:
+            note = "Used the linked question's metric and dates for the requested breakdown."
+        elif mode == "llm" and explicit_definition:
             mode, note = "fixed_plan", "Used the glossary for this definition or policy question."
         elif mode == "llm":
             system = prompts.INTERPRET_SYSTEM
@@ -557,23 +561,29 @@ class AgentNodes:
                 {"mode": "fixed_plan", "usage": _usage_update(tally)},
             )
         steps = [] if decision.done else decision.steps[:MAX_STEPS_PER_TURN]
-        if (
-            self.deps.import_profile
-            and not steps
-            and not any(
-                call.ok
-                and call.tool in {"compute_metric", "compare_periods", "explain_rate_change"}
-                and call.result
-                and not call.result.get("no_data")
-                for call in calls
-            )
-            and fixed
-        ):
-            return _continue_or_stop(
-                fixed,
-                "The model stopped without evidence. Using the fixed plan.",
-                {"mode": "fixed_plan", "usage": _usage_update(tally)},
-            )
+        if profile := self.deps.import_profile:
+            attempted = {_call_key(call.tool, call.args) for call in calls}
+            steps = [
+                step
+                for step in steps
+                if _call_key(step.tool, step.args) not in attempted and import_analysis.allowed(step, profile)
+            ]
+            if (
+                not steps
+                and fixed
+                and not any(
+                    call.ok
+                    and call.tool in {"compute_metric", "compare_periods", "explain_rate_change"}
+                    and call.result
+                    and not call.result.get("no_data")
+                    for call in calls
+                )
+            ):
+                return _continue_or_stop(
+                    fixed,
+                    "The model offered no usable next step. Running a governed recovery query before drafting.",
+                    {"usage": _usage_update(tally)},
+                )
         return _continue_or_stop(steps, decision.assessment, {"usage": _usage_update(tally)})
 
     def draft(self, state: AgentState) -> dict[str, Any]:
@@ -604,7 +614,15 @@ class AgentNodes:
         except LLMError as error:
             update = self._template_draft(intent, entities, calls, attempts, f"LLM unavailable: {error}")
             return {**update, "mode": "fixed_plan", "usage": _usage_update(tally)}
+        draft = resolve_evidence_ids(draft, calls)
         trace_entry: dict[str, Any] = {"node": "draft", "attempt": attempts, "findings": len(draft.findings)}
+        if intent == "kpi_lookup":
+            added = [
+                finding for finding in fallback.imported_kpi_findings(entities, calls) if finding not in draft.findings
+            ]
+            if added:
+                draft = draft.model_copy(update={"findings": [*draft.findings, *added]})
+                trace_entry["code_added"] = "audited overall or time-series findings"
         seasonal = fallback.seasonal_finding(entities, calls) if intent == "root_cause" else None
         if seasonal and not any("seasonal" in finding.claim.lower() for finding in draft.findings):
             draft = draft.model_copy(update={"findings": [*draft.findings, seasonal]})

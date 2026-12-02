@@ -17,6 +17,9 @@ NAMED_MONTH = re.compile(r"\b(" + "|".join(MONTHS) + r")\b(?!\.?\s+(?:of\s+)?\d{
 RELATIVE_MONTH = re.compile(r"\b(?:last|latest|most recent) month\b", re.I)
 DESTINATION = re.compile(r"\b(?:destinations?|regions?|cities|markets?)\b", re.I)
 CATEGORY = re.compile(r"\b(?:categor(?:y|ies)|segments?|product groups?)\b", re.I)
+SHORT_BREAKDOWN = re.compile(
+    rf"\s*(?:(?:and|now)\s+)?by\s+(?:{DESTINATION.pattern}|{CATEGORY.pattern})\s*[?!.]?\s*", re.I
+)
 PERFORMANCE = re.compile(r"\b(?:perform|deliver|shipment|trend|anomal|unusual|prioriti[sz]|recommend)", re.I)
 INVESTIGATE = re.compile(r"\b(?:why|contribut\w*|drivers?|declin\w*|deteriorat\w*)\b", re.I)
 # Include date phrases and comparisons without reading the modal verb as a month.
