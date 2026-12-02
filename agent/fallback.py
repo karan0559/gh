@@ -254,7 +254,7 @@ def next_steps(intent: str, entities: Entities, calls: Sequence[ToolCall]) -> li
                 for call in calls
             )
         ):
-            import_steps += _lookup_steps(entities.model_copy(update={"group_by": None}))
+            import_steps = _lookup_steps(entities.model_copy(update={"group_by": None}))
         return [
             step
             for step in import_steps
@@ -445,6 +445,29 @@ def _kpi_draft(entities: Entities, calls: Sequence[ToolCall]) -> Draft | None:
     findings += _stage_findings(_first_ok(calls, "check_delivery_stage"))
     summary = claim if not rows else f"{claim} {findings[1].claim}"
     return Draft(summary=summary[:MAX_ANSWER_CHARS], findings=findings)
+
+
+def imported_kpi_findings(entities: Entities, calls: Sequence[ToolCall]) -> list[Finding]:
+    """Include the overall KPI and time series for the requested period from matching query results."""
+    if entities.upload_dimensions is None or not entities.target or not entities.group_by:
+        return []
+    scope = {"metric": _metric(entities), "period": _period_arg(entities.target)}
+    unfiltered = [
+        call
+        for call in calls
+        if call.ok
+        and call.tool == "compute_metric"
+        and call.result
+        and not call.result.get("no_data")
+        and not any(call.result.get("filters", {}).values())
+    ]
+    grouped = _first_ok(unfiltered, "compute_metric", group_by=entities.group_by, **scope)
+    call = grouped or _first_ok(unfiltered, "compute_metric", group_by=None, **scope)
+    if not call:
+        return []
+    draft = _kpi_draft(entities, [call])
+    count = 2 if grouped and entities.group_by in ("month", "quarter") else 1
+    return draft.findings[:count] if draft else []
 
 
 def _stage_verdict(row: dict[str, Any]) -> str:

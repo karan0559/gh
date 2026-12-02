@@ -212,6 +212,26 @@ def _check_text(location: str, text: str, numbers: Sequence[float], strings: set
     return len(quantities) + len(dates), problems
 
 
+def resolve_evidence_ids(draft: Draft, calls: Sequence[ToolCall]) -> Draft:
+    """Expand an exact short ID only when it identifies one successful result in this run."""
+    by_suffix: dict[str, set[str]] = {}
+    for call in calls:
+        if call.ok and call.result and call.evidence_id:
+            _, separator, suffix = call.evidence_id.partition("#")
+            if separator:
+                by_suffix.setdefault(suffix, set()).add(call.evidence_id)
+    aliases = {suffix: next(iter(ids)) for suffix, ids in by_suffix.items() if len(ids) == 1}
+    if not aliases:
+        return draft
+    findings = [
+        finding.model_copy(update={"evidence": [aliases.get(item, item) for item in finding.evidence]})
+        for finding in draft.findings
+    ]
+    return draft.model_copy(
+        update={"findings": findings, "citations": [aliases.get(item, item) for item in draft.citations]}
+    )
+
+
 def verify_draft(draft: Draft, calls: Sequence[ToolCall]) -> Verification:
     """Findings must be supported by the evidence they cite. The summary may draw on any successful call."""
     by_id = {call.evidence_id: call.result for call in calls if call.ok and call.evidence_id and call.result}

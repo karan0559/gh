@@ -6,7 +6,7 @@ import pytest
 
 from agent.registry import ToolCall
 from agent.schemas import Draft, Finding
-from agent.verify import extract_quantities, verify_draft
+from agent.verify import extract_quantities, resolve_evidence_ids, verify_draft
 
 METRIC_ID = "compute_metric#aaaaaaaa"
 OTHER_ID = "run_sql#bbbbbbbb"
@@ -144,6 +144,23 @@ def test_numbers_in_sql_text_and_parameters_are_not_evidence():
 
 def test_booleans_are_not_evidence():
     assert not check("The value was 1.").passed
+
+
+def test_a_unique_short_evidence_id_is_expanded_without_weakening_verification():
+    source = metric_call()
+    short = METRIC_ID.split("#")[1]
+    draft = Draft(summary="5 deliveries", findings=[Finding(claim="5 deliveries", evidence=[short])])
+    resolved = resolve_evidence_ids(draft, [source, sql_call()])
+    assert resolved.findings[0].evidence == [METRIC_ID]
+    assert verify_draft(resolved, [source]).passed
+
+    wrong = Draft(summary="6 deliveries", findings=[Finding(claim="6 deliveries", evidence=[short])])
+    assert not verify_draft(resolve_evidence_ids(wrong, [source]), [source]).passed
+
+    collision = sql_call().model_copy(update={"evidence_id": f"run_sql#{short}"})
+    ambiguous = resolve_evidence_ids(draft, [source, collision])
+    assert ambiguous.findings[0].evidence == [short]
+    assert not verify_draft(ambiguous, [source, collision]).passed
 
 
 def test_an_unknown_evidence_id_is_caught():

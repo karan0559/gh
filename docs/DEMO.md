@@ -8,7 +8,7 @@ Use the final verification branch locally while the release is held. Start the a
 2. **Show the datasets.** Explain that Bengaluru is the fictional dispatch origin and Pune, Delhi, and Hyderabad are its destinations. Historical Olist uses anonymized marketplace orders.
 3. **Check the dispatch KPI.** In the fictional dispatch workspace, ask **“What was the late-delivery rate in October 2026?”** The answer is **23.13%**, or 195 late orders out of 843 delivered. Download the CSV and check the **Period result** row.
 4. **Import the sample.** Open `/?dataset=uploaded`. If live evaluator access is configured, enter the evaluator key via **Use a workspace key** before importing. Otherwise start as a guest analyst. Download the example, preview the mapped fields, and save the dataset.
-5. **Run the investigation.** If the evaluator key and provider are configured, enable **Use LLM**. Ask **“Why did shipment performance decline last month?”** Show the actual answer mode. With evaluator access unavailable, run the fixed plan and say the live check is pending.
+5. **Run the investigation.** If the evaluator key and provider are configured, enable **Use LLM**. Ask **“Why did shipment performance decline last month?”** Show the actual answer mode. With evaluator access unavailable, demonstrate the fixed plan.
 6. **Read the chart.** The sample rate rises from **25% in September** to **75% in October**. Open the two periods in the chart.
 7. **Trace the evidence.** Open **View source query** and the destination finding. Explain that the results locate the change and that operational causes require separate records.
 8. **Follow up.** Click **Ask a follow-up** and enter **“And by category?”** Point out the retained October period and the grouped evidence.
@@ -16,7 +16,7 @@ Use the final verification branch locally while the release is held. Start the a
 10. **Create a draft.** In the separate guest session, start as analyst and prepare a dispatch report. Show the pending approval and empty demo outbox.
 11. **Approve and audit.** Switch to guest approver. Review and approve the report. Show one message in the demo outbox and the matching decision in the audit log.
 12. **Show restart behavior.** Explain that the pending-approval test retained both local SQLite databases and delivered one mock message after approval. Free Render can discard that state. [Restart evidence](FINAL_VERIFICATION.md#restart-test)
-13. **Close with the evaluation.** Show the deterministic result of 15 of 15 and the full Groq result of 10 of 15. Explain the evidence-ID and completeness checks, and invite the evaluator to inspect the traces. [Final verification](FINAL_VERIFICATION.md)
+13. **Close with the evaluation.** Show the fixed-plan result of 15 of 15, the full Groq retest of 14 of 15, and the passing focused Groq recheck for the linked follow-up. [Final verification](FINAL_VERIFICATION.md)
 
 ## Public walkthrough
 

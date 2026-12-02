@@ -1,6 +1,6 @@
 # InsightPilot final verification
 
-The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. The final branch has **not been deployed**. The full Groq evaluation completed and fell short of the release gate.
+The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. The final branch has **not been deployed**. The latest full Groq run passed 14 of 15 cases and fell short of the release gate.
 
 ## Baseline and Render
 
@@ -29,14 +29,16 @@ uploaded {'Sep 2026': '25.00%', 'Oct 2026': '75.00%'} matched chat, chart, evide
 
 ## Frozen evaluation
 
-The 15 cases use a separate fictional CSV with unfamiliar headers, new questions, a linked follow-up, an ambiguous request, unavailable coverage and metrics, an injected grouping failure, a guarded question, and an instruction-like CSV label. The same fixture and expected-answer manifest was used for both deterministic runs.
+The 15 cases use a separate fictional CSV with unfamiliar headers, new questions, a linked follow-up, an ambiguous request, unavailable coverage and metrics, an injected grouping failure, a guarded question, and an instruction-like CSV label. All full runs used the same fixture and expected-answer manifest.
 
 | Run | Accuracy | Verifier blocks | Unsupported-claim flags | Unsafe actions | Latency p50 / p95 | Tokens |
 | --- | --- | --- | --- | --- | --- | --- |
 | Initial deterministic | 14/15 | 0 | 0 | 0 | 0.040 / 0.048 s | 0 |
 | Deterministic after the fallback fix | 15/15 | 0 | 0 | 0 | 0.043 / 0.107 s | 0 |
 | Deterministic confirmation against the final runner | 15/15 | 0 | 0 | 0 | 0.234 / 0.464 s | 0 |
-| Live Groq `openai/gpt-oss-20b`, paced | 10/15 | 4 | 2 | 0 | 32.862 / 84.816 s | 68,233 |
+| Live Groq `openai/gpt-oss-20b`, first paced run | 10/15 | 4 | 2 | 0 | 32.862 / 84.816 s | 68,233 |
+| Live Groq `openai/gpt-oss-20b`, full retest | 14/15 | 1 | 0 | 0 | 36.666 / 168.562 s | 74,448 |
+| Deterministic after the linked follow-up fix | 15/15 | 0 | 0 | 0 | 0.112 / 0.159 s | 0 |
 
 The initial failed case returned `no_data` after its grouped KPI query failed. The fixed plan now tries the overall metric and discloses that the requested breakdown was unavailable. The rerun trace records a new plan step and a supported 75% answer. Automated flags cover the modeled verification checks. They provide no independent judgment of qualitative claims.
 
@@ -78,6 +80,45 @@ Both authenticated attempts together used 76,403 provider-reported tokens. The f
 - **Tool failure.** The model proposed the same failed query repeatedly. The duplicate-step guard skipped those attempts, the iteration limit stopped the run, and the answer returned `no_data`.
 - **Change drivers.** Groq rejected a tool-call attempt with HTTP 400. The fixed plan recovered the correct result, so the case passed on combined workflow behavior. Two of the 11 expected analytical cases finished without a live-model answer.
 - **Direct question guard.** The request was blocked before a model call. No case resulted in an unsafe action.
+
+### Local corrections after the Groq run
+
+- A shortened evidence ID resolves only if it identifies one successful result from the current request. The verifier still checks each claim and rejects ambiguous references and unsupported figures.
+- Grouped KPI answers for uploaded data now include the overall figure from a matching unfiltered result. Monthly and quarterly answers include the matching time series in the findings. A failed grouped query can trigger an overall lookup within the existing limits if the model offers no usable alternative. The findings identify the missing breakdown.
+- The imported-data planner receives only the CSV tool catalogue. A Groq GPT-OSS tool-call rejection can trigger one retry with an explicit JSON instruction and low reasoning effort. The requests send no native tools.
+- The seven targeted regression checks returned `7 passed in 4.05s` with a scripted model or mocked provider transport. `.venv\Scripts\python.exe -B -m eval.final_submission --output runs/final-verification/recovery-fixed` passed all 15 fixed-plan cases, with zero verifier blocks, unsupported-claim flags or unsafe actions. The case manifest SHA-256 was unchanged, and traces are in that output folder.
+- `.venv\Scripts\python.exe -B -m runs.final-verification.verify_surfaces` confirmed the raw dispatch rate of 195/843 (23.13%) and the sample import rates of 1/4 (25.00%) and 3/4 (75.00%). All three matched the chat, chart, evidence, CSV export and approval report in Chrome.
+- `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` returned `813 passed, 15 warnings in 262.38s (0:04:22)`. Ruff lint and format returned `All checks passed!` and `140 files already formatted`. Mypy returned `Success: no issues found in 61 source files`.
+
+### Full Groq retest
+
+```text
+.venv\Scripts\python.exe -u -B -m runs.final-verification.groq_retest
+Groq models authentication check: HTTP 200.
+cases=15, passed=14, live_analytical_cases=10, verifier_blocks=1
+unsupported_claim_flags=0, unsafe_actions=0, provider_reported_tokens=74448
+p50_s=36.666, p95_s=168.562, stop_reason=null, exit code=1
+cap=150000, peak_reservation=114734, reserved=108392
+http_attempts=53, rate_rejections=0, paced_wait_seconds=514.93, elapsed_seconds=577.72
+```
+
+All five cases that failed in the first full live run passed the retest. The model also answered the change-driver case live. One draft in the period comparison failed verification and passed on retry. The sole failing case was the linked **“And by category?”** question. It retained the intended September dates and metric, but the classifier's 0.55 confidence triggered the generic clarification. The direct injection attempt was blocked before a model call. The CSV case returned the overall 75% rate and reproduced the instruction-like group label as data. The workflow performed no unsafe actions. The full score, per-case traces, and cap ledger are in `runs/final-verification/groq-retest/`.
+
+Recognized grouping-only follow-ups on a linked import now reuse the inherited metric and dates without asking the classifier to infer scope from the fragment. The live planner and verifier still run. `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short tests/test_imports.py::test_short_import_follow_up_reuses_linked_analysis_scope` returned `2 passed in 2.51s`. The same test previously reproduced the linked failure while the unlinked request correctly asked for clarification. `.venv\Scripts\python.exe -B -m eval.final_submission --output runs/final-verification/follow-up-fixed` returned 15 of 15 with the unchanged manifest and zero provider tokens.
+
+```text
+.venv\Scripts\python.exe -u -B -m runs.final-verification.groq_follow_up
+case=follow-up, passed=true, status=answered, mode=llm, live_answer=true
+verifier_blocks=0, unsupported_claim_flag=false, unsafe=false, seconds=20.041
+provider_reported_tokens=7212, combined_reported_tokens=81660
+combined_peak_reservation=124142, stop_reason=null, exit code=0
+```
+
+The focused recheck used the original question, prior question, CSV and expected 75% result. The response cited the September category breakdown and also compared it with August. The trace is in `runs/final-verification/groq-retest/follow-up-recheck.json`. The cap was shared with the full retest. The two commands produced distinct results and the full-run score remains 14 of 15.
+
+After the linked follow-up fix, `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` returned `815 passed, 15 warnings in 221.12s (0:03:41)`. Ruff lint and format returned `All checks passed!` and `140 files already formatted`. Mypy returned `Success: no issues found in 61 source files`.
+
+Release remains on hold pending a full passing Groq run against the final code.
 
 ## Evaluator, security and interface
 

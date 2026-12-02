@@ -16,7 +16,7 @@ from agent.registry import ToolCall, digest_call, tool_catalogue
 from agent.verify import Problem
 
 PROMPT_DIR = Path(__file__).resolve().parent / "prompt_files"
-PROMPT_FILES = ("interpret.txt", "planning.txt", "draft.txt")
+PROMPT_FILES = ("interpret.txt", "planning.txt", "planning_import.txt", "draft.txt")
 
 
 def _load(name: str) -> str:
@@ -26,13 +26,15 @@ def _load(name: str) -> str:
 
 INTERPRET_SYSTEM = _load("interpret.txt")
 _PLANNING_RULES = _load("planning.txt")  # a template: {catalogue} and {schema} are filled in per run
+_IMPORT_PLANNING_RULES = _load("planning_import.txt")
 DRAFT_SYSTEM = _load("draft.txt")
 # Changes whenever any prompt text changes. Each trace records it, and the LLM cache is keyed on the text itself.
 PROMPT_VERSION = hashlib.sha256("\0".join(_load(name) for name in PROMPT_FILES).encode("utf-8")).hexdigest()[:12]
 
 
 def planning_system(schema: str, allowed: frozenset[str] | None = None) -> str:
-    return _PLANNING_RULES.format(catalogue=tool_catalogue(allowed), schema=schema)
+    template = _IMPORT_PLANNING_RULES if allowed is not None else _PLANNING_RULES
+    return template.format(catalogue=tool_catalogue(allowed), schema=schema)
 
 
 def _period_fact(period: NamedPeriod | None) -> dict[str, str] | None:
@@ -91,13 +93,14 @@ def reflect_user(
     turns_left: int,
     calls_left: int,
 ) -> str:
+    groups = "periods or groups" if entities.upload_dimensions is not None else "states or sellers"
     return (
         f"Question: {question}\nFACTS: {facts_block(intent, entities)}\n"
         f"Documents:\n{documents_block(calls)}\n"
         f"Results so far:\n{results_block(calls)}\n"
         f"Budget: {turns_left} more turns and {calls_left} more tool calls.\n"
         "Reflect: is the question answered, did a step fail, is more evidence needed? In assessment, say what the "
-        "results show and what is still unchecked, naming specific states or sellers from the results. "
+        f"results show and what is still unchecked, naming specific {groups} from the results. "
         f"If more is needed, set done to false and give up to {steps_per_turn} steps that use those results. "
         "Fix a failed step only if the error can be fixed. Otherwise set done to true with no steps."
     )

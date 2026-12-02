@@ -145,6 +145,27 @@ def test_a_json_mode_failure_retries_once_without_json_mode(message):
     assert sleeps == []
 
 
+@pytest.mark.parametrize("json_mode", [True, False])
+def test_groq_native_tool_rejection_retries_with_json_instructions_and_low_reasoning(json_mode):
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(400, json={"error": {"message": "Tool choice is none, but model called a tool"}})
+        return ok_reply()
+
+    provider = OpenAICompatibleProvider(
+        "groq", "https://llm.test/v1", SECRET, {"main": "openai/gpt-oss-20b"}, json_mode, httpx.MockTransport(handler)
+    )
+    assert provider.complete(MESSAGES, "main", 50).text == '{"a": 1}'
+    assert len(bodies) == 2
+    assert "reasoning_effort" not in bodies[0] and bodies[1]["reasoning_effort"] == "low"
+    assert "without invoking tools" in bodies[1]["messages"][-1]["content"]
+    assert all("tools" not in body for body in bodies)
+    assert "response_format" not in bodies[1]
+
+
 def test_a_refused_request_is_not_retried():
     calls = []
 

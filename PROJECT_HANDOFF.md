@@ -12,7 +12,7 @@ InsightPilot is a delivery analysis and exception-management application built f
 - [Delivery CSV import and practice datasets](https://insightpilot-wory.onrender.com/?dataset=uploaded)
 - [Source repository](https://github.com/karan0559/gh)
 
-The last Render check identified `pre-final`, `a015399`, from matching public assets. The final branch remains local because the live Groq evaluation missed the release gate. After a reviewed revision is deployed, ask **“What was the late-delivery rate in October 2026?”** with **Fictional dispatch simulation** selected. **Download report CSV** should include **Oct 2026: 23.13%** in a **Period result** row. [Release checks and rollback](docs/FINAL_VERIFICATION.md)
+The last Render check identified `pre-final`, `a015399`, from matching public assets. Deployment is on hold pending a full passing Groq run on the final code. After a reviewed revision is deployed, ask **“What was the late-delivery rate in October 2026?”** with **Fictional dispatch simulation** selected. **Download report CSV** should include **Oct 2026: 23.13%** in a **Period result** row. [Release checks and rollback](docs/FINAL_VERIFICATION.md)
 
 ## What works
 
@@ -34,7 +34,7 @@ The last Render check identified `pre-final`, `a015399`, from matching public as
 - Fixed CSV downloads for single-figure answers. Chrome confirmed the exported values on the dispatch, Olist, and imported datasets.
 - Improved date parsing in uploaded data so “May I see” stays a request and comparisons such as “May 2026 with October” retain both periods.
 - Made built-in datasets return a clear tool error for import-only groupings, with supported alternatives the planner can use to retry. Cleaned up the import warning when there are zero duplicate IDs.
-- The baseline passed **805 tests** and the app regression run passed **807**. Ruff and mypy passed. The frozen deterministic evaluation passed **15 of 15**. The full Groq run scored **10 of 15** with four failed verification checks across two cases and zero unsafe actions. The failures involved incomplete evidence IDs, omitted figures, and unsuccessful replanning. [Commands and traces](docs/FINAL_VERIFICATION.md)
+- The latest local suite passed **815 tests**. The frozen fixed-plan evaluation passed **15 of 15**. The full Groq retest passed **14 of 15**, up from **10 of 15**, with one draft corrected by verification and zero unsafe actions. All five prior failures passed. The linked follow-up fix passed both local regression checks and a focused Groq recheck. [Commands and traces](docs/FINAL_VERIFICATION.md)
 
 ## Run the evaluator walkthrough
 

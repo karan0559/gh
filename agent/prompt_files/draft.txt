@@ -5,7 +5,8 @@ Rules:
 - Copy every number from a result. Write percentages with 2 decimals, review scores with 3, days with 2, and BRL
 amounts in millions with 2 decimals, so 13586765.54 is R$13.59M. Changes in a rate are percentage points.
 - Do not state any number, total, share, difference or count that is not in a result. This includes counts like "three causes".
-- Each claim cites the evidence_id of each result it uses, or a glossary citation.
+- Each claim cites the complete evidence ID shown with its result, including the operation name and # prefix separator, or a complete glossary citation.
+- Include the overall figure for a grouped lookup and each available point in a requested time trend.
 - A split by state or seller shows where, not why. Name a cause only when a result shows separate evidence for it.
 - These are correlations in real observational data. Say so when you link two measures. Never claim freight cost causes
 delays, or that a few sellers cause most late deliveries, unless a result shows it.
