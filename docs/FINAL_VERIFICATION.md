@@ -57,7 +57,7 @@ Same manifest in all three runs: c1e5b1956f55b5a7b95c810af334799b4fd9fc2215784a6
 final_submission.py: error: GROQ_API_KEY is absent from the process environment. No live requests were made.
 ```
 
-Local traces and summaries are in `runs/final-verification/`. They include `fixed-initial-traces.jsonl`, `fixed-traces.jsonl`, and the matching summary files. The original runner reserves the serialized UTF-8 request size, a formatting margin, and maximum output tokens before each attempted call. Exit success in live mode requires all 15 cases to pass, live-model execution in all 11 intended analytical cases, and replanning in the failed-tool case.
+Local traces and summaries are in `runs/final-verification/`. Since 3 Dec, Git tracks the scripts and summary files there; the large trace files stay local. They include `fixed-initial-traces.jsonl`, `fixed-traces.jsonl`, and the matching summary files. The original runner reserves the serialized UTF-8 request size, a formatting margin, and maximum output tokens before each attempted call. Exit success in live mode requires all 15 cases to pass, live-model execution in all 11 intended analytical cases, and replanning in the failed-tool case.
 
 An offline Python check using `httpx.MockTransport` called `BudgetTransport.handle_request()` twice at a reserved cap of 1,500. It printed `Local mock budget: first=200, second=400, upstream calls=1, reserved=1065, reported=13`.
 

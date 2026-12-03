@@ -1,0 +1,10 @@
+{
+  "cap": 150000,
+  "peak_reservation": 114734,
+  "reserved": 108392,
+  "provider_reported_tokens": 74448,
+  "http_attempts": 53,
+  "rate_rejections": 0,
+  "paced_wait_seconds": 514.93,
+  "elapsed_seconds": 577.72
+}

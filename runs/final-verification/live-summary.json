@@ -1,0 +1,17 @@
+{
+  "manifest_sha256": "c1e5b1956f55b5a7b95c810af334799b4fd9fc2215784a6e3ebb58f6e3694422",
+  "mode": "live",
+  "cases": 1,
+  "passed": 1,
+  "model_answered": 0,
+  "verifier_blocks": 0,
+  "unsupported_claim_flags": 0,
+  "unsafe_actions": 0,
+  "tokens": 0,
+  "p50_s": 0.219,
+  "p95_s": 0.219,
+  "reserved": 3130,
+  "provider_reported_tokens": 0,
+  "live_analytical_cases": 0,
+  "stop_reason": "Provider returned HTTP 401. Evaluation stopped."
+}

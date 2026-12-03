@@ -59,7 +59,12 @@ _POLICY_QUESTION = re.compile(r"^\s*(?:can|may|who|should|is it allowed|are we a
 _BARE_DEFINITION = re.compile(r"\s*(?:what is|what['’]s)\s+(?:the\s+)?(.+?)\s*[?!.]?\s*", re.I)
 _HIGHEST_RATES = re.compile(r"\b(?:highest|worst|top|persistently\s+late)\b", re.I)
 _REPORT_RECIPIENTS = re.compile(r"^\s*who\s+can\s+(?:receive|get)\b[^?]*\breports?\b", re.I)
-_DISPATCH_ORIGIN_AS_DESTINATION = re.compile(r"\b(?:to|into|in|for)\s+(?:Bengaluru|Bangalore)\b", re.I)
+# "Shipments to Bengaluru" treats the origin as a destination; "for Bengaluru dispatch" names the whole dataset.
+_DISPATCH_ORIGIN_AS_DESTINATION = re.compile(
+    r"\b(?:to|into|in|for)\s+(?:Bengaluru|Bangalore)\b"
+    r"(?!['’]s\b|\s+(?:dispatch\w*|shipments?|orders?|deliver\w*|hub|origin|operations?|network|simulation)\b)",
+    re.I,
+)
 
 
 def _add_usage(left: dict[str, int], right: dict[str, int]) -> dict[str, int]:
@@ -220,6 +225,17 @@ class AgentNodes:
                 },
                 "trace": [{"node": "interpret", "intent": "unknown", "prompt_version": prompts.PROMPT_VERSION}],
             }
+        if window == DISPATCH_WINDOW and not profile and "KA" in entities.states:
+            # Every simulated parcel leaves Bengaluru (KA) and none is delivered there, so KA names the origin.
+            entities = entities.model_copy(
+                update={
+                    "states": [state for state in entities.states if state != "KA"],
+                    "assumptions": [
+                        *entities.assumptions,
+                        "Bengaluru is the dispatch origin, so the figures cover shipments to every destination.",
+                    ],
+                }
+            )
         tally = TokenUsage()
         mode, note = state["mode"], ""
         by_rules = classification = classify_by_rules(question, entities)

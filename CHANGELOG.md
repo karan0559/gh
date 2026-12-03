@@ -4,6 +4,14 @@ All notable changes. Dates are 2026.
 
 ## [Unreleased]
 
+### Fixed (3 Dec, found in a whole-project review)
+- On the dispatch dataset, "Bengaluru dispatch" and "from Bengaluru to Pune" no longer ask for a destination or filter on the empty origin state (KA). "Shipments to Bengaluru" still asks for a real destination.
+- An evaluator's pending approval now says that nothing is sent, because no approver can see the evaluator workspace.
+- The `runs/final-verification/` scripts and summaries cited in `docs/FINAL_VERIFICATION.md` are now tracked. Traces stay local.
+
+### Removed (3 Dec)
+- Unused files: the NovaRetail driver-estimate script and its JSON, `scripts/dev.py`, two superseded archive notes and two overview images that no page loads. Details are in `PROJECT_HANDOFF.md`.
+
 ### Fixed (1 Dec, found in a code review)
 - Imported CSVs now distinguish "May I see…" from dates such as "in may" and keep both periods in comparisons such as "May 2026 with October".
 - An app-managed analytic tool step that uses the import-specific `destination` or `category` dimensions on Olist or dispatch data now returns a typed `dimension_unavailable` error with supported alternatives. The planner can use the error to replan.

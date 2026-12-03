@@ -1,0 +1,17 @@
+{
+  "manifest_sha256": "c1e5b1956f55b5a7b95c810af334799b4fd9fc2215784a6e3ebb58f6e3694422",
+  "mode": "live",
+  "cases": 2,
+  "passed": 2,
+  "model_answered": 1,
+  "verifier_blocks": 0,
+  "unsupported_claim_flags": 0,
+  "unsafe_actions": 0,
+  "tokens": 8170,
+  "p50_s": 2.85,
+  "p95_s": 3.35,
+  "reserved": 50716,
+  "provider_reported_tokens": 8170,
+  "live_analytical_cases": 1,
+  "stop_reason": "Provider returned HTTP 429. Evaluation stopped."
+}
