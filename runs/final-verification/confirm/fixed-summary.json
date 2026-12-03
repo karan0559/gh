@@ -1,0 +1,17 @@
+{
+  "manifest_sha256": "c1e5b1956f55b5a7b95c810af334799b4fd9fc2215784a6e3ebb58f6e3694422",
+  "mode": "fixed",
+  "cases": 15,
+  "passed": 15,
+  "model_answered": 0,
+  "verifier_blocks": 0,
+  "unsupported_claim_flags": 0,
+  "unsafe_actions": 0,
+  "tokens": 0,
+  "p50_s": 0.234,
+  "p95_s": 0.464,
+  "reserved": 0,
+  "provider_reported_tokens": 0,
+  "live_analytical_cases": 0,
+  "stop_reason": null
+}

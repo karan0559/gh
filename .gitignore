@@ -16,7 +16,17 @@ data/sales.db
 app.db
 # Saved runs and LLM replies. M6 commits a chosen subset for reproducible evaluation.
 .llm_cache/
-runs/
+runs/*
+# The final-verification scripts and their small summaries are evidence cited by docs/FINAL_VERIFICATION.md.
+# Traces stay local because they are large.
+!runs/final-verification/
+runs/final-verification/*
+!runs/final-verification/*.py
+!runs/final-verification/*summary.json
+!runs/final-verification/*/
+runs/final-verification/*/*
+!runs/final-verification/*/*summary.json
+!runs/final-verification/*/transport.json
 # app.db and checkpoints.db: requests, approvals, audit log, paused runs
 var/
 .coverage

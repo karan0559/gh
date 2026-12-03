@@ -134,7 +134,7 @@ The model did all of this itself:
 - broke the fall down by product, channel and customer,
 - then ran four evidence checks aimed at the specific products and customers that fell.
 
-It found **3 of the 4 drivers**: the P-26 stockout, the P-16 returns spike, and CU-B001 stopping. Every number passed verification. It ran the campaign check but left C-03 out of its answer, which is a real miss. The full trace is in [`sample_runs/m4_root_cause_real_llm.json`](sample_runs/m4_root_cause_real_llm.json).
+It found **3 of the 4 drivers**: the P-26 stockout, the P-16 returns spike, and CU-B001 stopping. Every number passed verification. It ran the campaign check but left C-03 out of its answer, which is a real miss. The full trace is in [`sample_runs/m4_root_cause_real_llm.json`](archive/sample_runs/m4_root_cause_real_llm.json).
 
 **Without an LLM,** the fixed plan finds all four drivers. It correctly lists P-21, the largest fall but with no planted cause, as "no cause found", and calls South's dip seasonal.
 

@@ -1411,7 +1411,9 @@ function approvalCard(approval, options = {}) {
   const [state, stateText, tone] = approvalState(approval);
   const to = args.to.join(", ");
   const what = {
-    pending: `Review the report before releasing it to ${to}.`,
+    pending: auth.evaluator
+      ? "Evaluator workspaces cannot release reports, so this approval stays pending and nothing is sent."
+      : `Review the report before releasing it to ${to}.`,
     sent: approval.execution?.channel === "inbox" ? `The provider accepted the email to ${to}.` : `The demo outbox recorded the email to ${to}.`,
     rejected: "Nothing was sent. The agent stopped this action.",
     approved: `The approval is recorded. The email to ${to} is sent when the agent resumes, usually within seconds. If this does not change, the audit log has the reason.`,

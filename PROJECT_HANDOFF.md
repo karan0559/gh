@@ -34,7 +34,48 @@ The last Render check identified `pre-final`, `a015399`, from matching public as
 - Fixed CSV downloads for single-figure answers. Chrome confirmed the exported values on the dispatch, Olist, and imported datasets.
 - Improved date parsing in uploaded data so “May I see” stays a request and comparisons such as “May 2026 with October” retain both periods.
 - Made built-in datasets return a clear tool error for import-only groupings, with supported alternatives the planner can use to retry. Cleaned up the import warning when there are zero duplicate IDs.
-- The latest local suite passed **815 tests**. The frozen fixed-plan evaluation passed **15 of 15**. The full Groq retest passed **14 of 15**, up from **10 of 15**, with one draft corrected by verification and zero unsafe actions. All five prior failures passed. The linked follow-up fix passed both local regression checks and a focused Groq recheck. [Commands and traces](docs/FINAL_VERIFICATION.md)
+- The full Groq retest passed **14 of 15**, up from **10 of 15**, with one draft corrected by verification and zero unsafe actions. All five prior failures passed. The linked follow-up fix passed both local regression checks and a focused Groq recheck. [Commands and traces](docs/FINAL_VERIFICATION.md)
+
+### Review cleanup (3 Dec)
+
+A whole-project review of `verification/final-submission` found and fixed these:
+
+- **Dispatch questions about the whole operation.** “What was the late-delivery rate for Bengaluru dispatch in October 2026?” asked which destination to analyze. Bengaluru is the origin of every simulated parcel, and entity extraction read it as the state KA, which had no deliveries. On the dispatch dataset KA is now dropped, with a stated assumption, so the answer covers every destination: **23.13%**, matching the raw 195/843. “Deliveries from Bengaluru to Pune” now filters on Pune (MH) alone. “Shipments to Bengaluru” still asks for a real destination. Three API tests cover these cases.
+- **Evaluator approvals.** An evaluator’s email request creates an approval that no approver can see, because the evaluator workspace is isolated. The approval card now says that nothing is sent, instead of “Review the report before releasing it”.
+- **Verification evidence in Git.** `runs/` was ignored, so the scripts and summaries cited in `docs/FINAL_VERIFICATION.md` were missing from the repository. The four scripts in `runs/final-verification/` and their small summary files are now tracked. The traces, about 13 MB, stay local. The scripts were formatted with ruff only, with no logic changes.
+- **Markup.** Fixed one mis-indented line in `ui/index.html`.
+
+Commands run after these fixes, all from this checkout:
+
+| Command | Result |
+| --- | --- |
+| `python -m pytest -q` | **818 passed**, 15 warnings in 197.34s |
+| `ruff check .` and `ruff format --check .` | All checks passed; 144 files already formatted |
+| `mypy agent tools api enterprise_mock data eval scripts` | Success: no issues found in 61 source files |
+| `python -m eval.final_submission` (fixed plan) | 15 of 15, 0 verifier blocks, 0 unsafe actions, manifest `c1e5b195…` unchanged |
+| `python -m eval.run --mode fixed` (Olist) | 30 of 30, 0 unsafe; only latencies changed, so the committed results were left as they were |
+
+These changes alter agent code after the Groq retest. The release gate’s full Groq run should therefore use this revision.
+
+### Before release
+
+1. Run the full Groq evaluation on this revision. [Manual steps](docs/FINAL_VERIFICATION.md#manual-steps)
+2. Merge `verification/final-submission` into `master`. `master` is still `a015399`, which is what Render serves. Then deploy manually on Render, check `/ready`, and confirm the October dispatch figure of 23.13% in the CSV export.
+3. Decide whether ordinary private keys should lose LLM access. On this branch only the evaluator key can use the model. On the live site, both private keys can still use it. Guests cannot.
+
+### Repository cleanup (3 Dec)
+
+Removed files that nothing in the code, tests, CI, Docker build or current docs used. Git history keeps the tracked ones.
+
+| Removed | Why |
+| --- | --- |
+| `data/estimate_drivers.py`, `data/driver_estimates.json` | Raw-SQL driver checks for the retired NovaRetail `decompose_change` tool, which no longer exists. No test or script used them. |
+| `scripts/dev.py` | An undocumented wrapper around the commands the README already lists. |
+| `docs/archive/MILESTONE_2_PLAN.md`, `docs/archive/PROJECT_PROGRESS.md` | Pre-Milestone 2 status notes, superseded by `docs/PLAN.md` and `docs/PROGRESS.md`, and linked from nowhere. |
+| `ui/overview/workspace-comparison.webp`, `workspace-comparison-mobile.webp` | Images that no page loads. |
+| Local only, never in Git: the sample sales CSV folder `b9aa812f…/`, nine `runs/*-preview` screenshot folders, three `runs/final-verification/surface-*` temporary databases, the legacy `data/sales.db`, a stale `.coverage` file, and `__pycache__` folders | Scratch output or files that can be regenerated |
+
+Also fixed a broken link in `docs/PROJECT_OVERVIEW.md` to the archived sample run. Kept on purpose: the NovaRetail generator (`data/generate.py`, `data/config.py`, `data/schema.sql`, `data/ground_truth.json`), which tests and CI still use; `eval/archive/` and `eval/llm_cache/`, the documented evaluation history; and `ui/overview/OFL-Host-Grotesk.txt`, the font licence that must ship with the font. Afterwards: `pytest -q` **818 passed**, ruff clean, and mypy found no issues in 59 source files.
 
 ## Run the evaluator walkthrough
 

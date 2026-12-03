@@ -1,0 +1,10 @@
+{
+  "previous_reservation": 50716,
+  "remaining_cap": 99284,
+  "peak_total_reservation": 147722,
+  "paced_run_reserved": 91038,
+  "paced_run_reported": 68233,
+  "http_attempts": 55,
+  "rate_rejections": 0,
+  "paced_wait_seconds": 419.79
+}

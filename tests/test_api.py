@@ -168,6 +168,30 @@ def test_dispatch_distinguishes_bengaluru_from_its_destinations(client):
     assert result["tool_calls"] == []
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What was the late-delivery rate for Bengaluru dispatch in October 2026?",
+        "What was the late-delivery rate for Bengaluru shipments in October 2026?",
+    ],
+)
+def test_dispatch_questions_about_the_whole_bengaluru_operation_are_answered(client, question):
+    accepted = client.post("/v1/requests", json={"question": question, "dataset": "dispatch"}, headers=ANALYST)
+    assert accepted.status_code == 202
+    result = wait_for(client, accepted.json()["request_id"])["result"]
+    assert result["response"]["status"] != "needs_clarification"
+    assert result["tool_calls"]
+    assert "23.13%" in result["response"]["summary"]
+
+
+def test_dispatch_origin_is_not_used_as_a_destination_filter(client):
+    question = "Why were deliveries from Bengaluru to Pune late in October 2026?"
+    accepted = client.post("/v1/requests", json={"question": question, "dataset": "dispatch"}, headers=ANALYST)
+    calls = wait_for(client, accepted.json()["request_id"])["result"]["tool_calls"]
+    states = {call["args"].get("filters", {}).get("customer_state") for call in calls if "filters" in call["args"]}
+    assert states == {"MH"}
+
+
 def test_private_inbox_delivery_requires_approval_and_retries_with_one_key(tmp_path, olist_db_path):
     inbox = InboxDelivery(
         api_key=SecretStr("test-provider-key"), sender="reports@example.net", recipient="ops@example.net"
