@@ -21,6 +21,7 @@ from agent.entities import (
     share_subject,
 )
 from agent.schemas import Classification
+from tools.dataset import DISPATCH_WINDOW, HISTORICAL_WINDOW
 
 SELLER = "4a3ca9315b744ce9f8e9374361493884"
 
@@ -124,6 +125,40 @@ def test_revenue_is_read_as_gmv_and_says_so():
     entities = extract_entities("What were sales in Q1 2018?")
     assert entities.metric == "gmv"
     assert "GMV" in entities.assumptions[0]
+
+
+@pytest.mark.parametrize(
+    ("question", "labels"),
+    [
+        ("late rate in october", ["Oct 2017"]),
+        ("late rate in may?", ["May 2018"]),
+        ("Compare May and October", ["May 2018", "Oct 2017"]),
+        ("late rate in October 2017 versus march", ["Oct 2017", "Mar 2017"]),
+        ("May I see the late rate in Q1 2018?", ["Q1 2018"]),
+        ("What were the late rates and may I see the breakdown?", []),
+        ("Email the Q1 2018 report to may@marketplace.example.", ["Q1 2018"]),
+    ],
+)
+def test_a_month_without_a_year_uses_its_latest_occurrence(question, labels):
+    entities = extract_entities(question, HISTORICAL_WINDOW)
+    assert [period.label for period in entities.periods] == labels
+
+
+def test_a_month_without_a_year_on_dispatch_data_uses_the_simulation_year():
+    entities = extract_entities("how many sales happened in october", DISPATCH_WINDOW)
+    assert [period.label for period in entities.periods] == ["Oct 2026"]
+    assert entities.metric == "order_count"
+    assert any("Oct 2026" in note for note in entities.assumptions)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["how many sales happened in Q1 2018", "What was the number of sales in Q1 2018?", "count of sales in Q1 2018"],
+)
+def test_a_count_of_sales_is_read_as_orders_and_says_so(question):
+    entities = extract_entities(question)
+    assert entities.metric == "order_count"
+    assert "number of orders" in entities.assumptions[0]
 
 
 @pytest.mark.parametrize(

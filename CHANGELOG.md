@@ -4,6 +4,10 @@ All notable changes. Dates are 2026.
 
 ## [Unreleased]
 
+### Fixed (4 Dec, found on the live site)
+- "How many sales happened in October?" was refused on the dispatch data, because "sales" was always read as GMV and the simulation has no prices. A count ("how many", "number of", "count of" sales) is now read as the order count, and the answer says so.
+- A month named without a year, such as "in october", was ignored, so the answer covered the whole window. It now uses the latest occurrence of that month in the data: Oct 2026 for dispatch, Oct 2017 for Olist. The answer states that assumption. "May" counts as a month only after a date word or another month, so "may I see" stays a verb.
+
 ### Fixed (3 Dec, found in a whole-project review)
 - On the dispatch dataset, "Bengaluru dispatch" and "from Bengaluru to Pune" no longer ask for a destination or filter on the empty origin state (KA). "Shipments to Bengaluru" still asks for a real destination.
 - An evaluator's pending approval now says that nothing is sent, because no approver can see the evaluator workspace.
