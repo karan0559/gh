@@ -1,6 +1,6 @@
 # InsightPilot final verification
 
-The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. The final branch has **not been deployed**. The latest full Groq run passed 14 of 15 cases and fell short of the release gate.
+The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. **Update, 3 Dec:** `verification/final-submission` was fast-forwarded into `master` at `b7f9498` and deployed. The live assets matched that commit, `/ready` returned 200, and guest answers matched the expected figures. See [PROJECT_HANDOFF.md](../PROJECT_HANDOFF.md). The latest full Groq run passed 14 of 15 cases. It ran before the 3 Dec fixes, so the release gate still needs a full run on `b7f9498`.
 
 ## Baseline and Render
 
@@ -118,7 +118,7 @@ The focused recheck used the original question, prior question, CSV and expected
 
 After the linked follow-up fix, `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` returned `815 passed, 15 warnings in 221.12s (0:03:41)`. Ruff lint and format returned `All checks passed!` and `140 files already formatted`. Mypy returned `Success: no issues found in 61 source files`.
 
-Release remains on hold pending a full passing Groq run against the final code.
+This revision was deployed on 3 Dec. A full Groq run against `b7f9498` is still required to complete the release gate.
 
 ## Evaluator, security and interface
 
