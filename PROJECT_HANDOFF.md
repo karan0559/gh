@@ -85,11 +85,20 @@ Commands run after these fixes, all from this checkout:
 
 These changes alter agent code after the Groq retest. The release gate’s full Groq run should therefore use this revision.
 
+### Fixes from the live site (4 Dec)
+
+Asking the deployed site “how many sales happened in october” on the dispatch data showed two errors. Both are fixed:
+
+- “Sales” was always read as GMV, and the simulation has no prices, so the question was refused. A count of sales now means the number of orders, and the answer states that assumption.
+- A month named without a year was ignored, so the count covered the whole window: 1,749 orders. It now uses that month’s latest occurrence in the data, Oct 2026 for dispatch, and returns **875 orders**. “May I see …” and email addresses such as `may@…` are not read as May.
+
+Checks after the fix: `pytest -q` **830 passed**; ruff and mypy were clean; `eval.final_submission` passed 15 of 15 with the manifest unchanged; `eval.imports` passed 7 of 7; and `eval.run --mode fixed` passed 30 of 30 with 0 unsafe actions.
+
 ### Release status
 
-1. Run the full Groq evaluation on `b7f9498` or later. The last full run, 14 of 15, preceded the 3 Dec fixes. [Manual steps](docs/FINAL_VERIFICATION.md#manual-steps)
-2. Done on 3 Dec: merged into `master` as a fast-forward to `b7f9498`, deployed on Render, and checked live. See the top of this file.
-3. Configure the evaluator key to enable LLM answers. See [Turn on the LLM](#turn-on-the-llm).
+1. Run the full Groq evaluation on the latest `master`. The last full run passed 14 of 15. It ran before the 3 and 4 Dec fixes. [Manual steps](docs/FINAL_VERIFICATION.md#manual-steps)
+2. Done on 3 Dec: merged into `master` as a fast-forward to `b7f9498`, deployed on Render, and checked live. See the top of this file. The 4 Dec fixes need another manual deploy.
+3. Done on 4 Dec: the evaluator key is configured on Render, and `/v1/config` reports `"llm_available": true`. See [Turn on the LLM](#turn-on-the-llm).
 
 ### Repository cleanup (3 Dec)
 

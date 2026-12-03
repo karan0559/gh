@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime
 import re
 import unicodedata
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +38,14 @@ _QUARTER_YEAR_FIRST = re.compile(r"\b(\d{4})[\s-]*Q([1-4])\b", re.I)
 _QUARTER = re.compile(r"\bQ([1-4])(?:\s*(?:of\s+)?(?:FY\s*)?(\d{4}))?\b", re.I)
 _HALF = re.compile(r"\b(?:(first|second)\s+half\s+(?:of\s+)?(\d{4})|H([12])\s*(\d{4}))\b", re.I)
 _MONTH = re.compile(rf"\b({_MONTH_WORDS})\.?\s+(?:of\s+)?(\d{{4}})\b", re.I)
+# A month named without a year ("in october"). Full names only, so "mar" or "jun" in prose is not read as a month, and
+# "may" only after a date word or another month, so "may I see" or "it may be" stays a verb.
+_BARE_MONTH = re.compile(rf"\b({'|'.join(name for name in _MONTHS if name != 'may')}|sept)\b", re.I)
+_BARE_MAY = re.compile(
+    r"(?:\b(?:in|of|during|for|from|to|with|since|until|through|compare|between|versus|vs\.?|than|before|after)"
+    rf"|\b(?:{'|'.join(_MONTHS)})(?:\s+\d{{4}})?\s+and)\s+(may)\b(?![\w.+-]*@)",
+    re.I,
+)
 _ISO_RANGE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\s*(?:to|through|until|and|-)\s*(\d{4}-\d{2}-\d{2})\b", re.I)
 _YEAR = re.compile(r"\b(?:FY\s*)?(20\d{2})\b", re.I)
 _LATEST_QUARTER = re.compile(r"\b(?:last|latest|most recent)\s+quarter\b", re.I)
@@ -93,6 +101,8 @@ _METRICS: tuple[tuple[re.Pattern[str], MetricName], ...] = (
     (re.compile(r"\bdelivered\s+orders\b", re.I), "delivered_orders"),
 )
 _AMBIGUOUS_REVENUE = re.compile(r"\b(?:revenue|sales)\b", re.I)
+# "How many sales" asks for a count, not a value. Found on the live dispatch data on 4 Dec, where it was refused as GMV.
+_SALES_COUNT = re.compile(r"\b(?:how\s+many|(?:total\s+)?number\s+of|count\s+of)\s+(?:\w+\s+)?sales\b", re.I)
 _ORDERS = re.compile(r"\b(?:order\s+count|number\s+of\s+orders|how\s+many\s+orders|orders)\b", re.I)
 _STAGE = re.compile(r"\bhand[\s-]?overs?\b|\btransit\b|\bcarrier\b|\bstage\b|\bwhere\b.*\btime\b|\bdispatch", re.I)
 # "email addresses" is a noun, not a request to send something.
@@ -131,6 +141,12 @@ _STATE_NAMES = sorted(
     + [("pune", "MH"), ("hyderabad", "TG"), ("bengaluru", "KA"), ("bangalore", "KA")],
     key=lambda pair: -len(pair[0]),
 )
+
+
+class _BareMonth(NamedTuple):
+    """A month named without a year, resolved once the whole question has been read."""
+
+    month: int
 
 
 class NamedPeriod(Period):
@@ -226,7 +242,7 @@ def _latest_full_quarter(window: DataWindow) -> NamedPeriod:
 
 def _extract_periods(question: str, window: DataWindow) -> tuple[list[NamedPeriod], list[str]]:
     """Find periods in reading order. Matched text is blanked so a quarter's year is not also read as a year."""
-    found: list[tuple[int, NamedPeriod | int]] = []
+    found: list[tuple[int, NamedPeriod | int | _BareMonth]] = []
     assumptions: list[str] = []
     text = question
 
@@ -252,6 +268,11 @@ def _extract_periods(question: str, window: DataWindow) -> tuple[list[NamedPerio
         month = next(i for i, name in enumerate(_MONTHS, 1) if name.startswith(match[1].lower()[:3]))
         found.append((match.start(), _month_period(int(match[2]), month)))
     text = _MONTH.sub(blank, text)
+    for match in _BARE_MONTH.finditer(text):
+        month = next(i for i, full in enumerate(_MONTHS, 1) if full.startswith(match[1].lower()[:3]))
+        found.append((match.start(1), _BareMonth(month)))
+    found.extend((match.start(1), _BareMonth(5)) for match in _BARE_MAY.finditer(text))
+    text = _BARE_MAY.sub(blank, _BARE_MONTH.sub(blank, text))
     for match in _QUARTER.finditer(text):
         found.append((match.start(), _quarter_period(int(match[2]), int(match[1])) if match[2] else int(match[1])))
     text = _QUARTER.sub(blank, text)
@@ -266,15 +287,31 @@ def _extract_periods(question: str, window: DataWindow) -> tuple[list[NamedPerio
     return _fill_missing_years([item for _, item in found], assumptions, window), assumptions
 
 
+def _latest_month(month: int, window: DataWindow) -> NamedPeriod:
+    """The most recent occurrence of a month that overlaps the data, so a partial final month still counts."""
+    for year in range(window[1].year, window[0].year - 1, -1):
+        candidate = _month_period(year, month)
+        if candidate.start <= window[1] and window[0] <= candidate.end:
+            return candidate
+    return _month_period(window[1].year, month)
+
+
 def _fill_missing_years(
-    items: list[NamedPeriod | int], assumptions: list[str], window: DataWindow
+    items: list[NamedPeriod | int | _BareMonth], assumptions: list[str], window: DataWindow
 ) -> list[NamedPeriod]:
-    """A bare 'Q3' takes the year named elsewhere in the question, or else its latest occurrence in the data."""
+    """A bare 'Q3' or 'October' takes the year named elsewhere in the question, or else its latest occurrence."""
     named_years = [item.start.year for item in items if isinstance(item, NamedPeriod)]
     periods: list[NamedPeriod] = []
     for item in items:
         if isinstance(item, NamedPeriod):
             periods.append(item)
+        elif isinstance(item, _BareMonth):
+            if named_years:
+                periods.append(_month_period(named_years[0], item.month))
+            else:
+                latest = _latest_month(item.month, window)
+                periods.append(latest)
+                assumptions.append(f"No year was given for {latest.label[:3]}, so this uses {latest.label}.")
         elif named_years:
             periods.append(_quarter_period(named_years[0], item))
         else:
@@ -337,6 +374,8 @@ def _detect_metric(question: str) -> tuple[MetricName | None, list[str]]:
     for pattern, metric in _METRICS:
         if pattern.search(question):
             return metric, []
+    if _SALES_COUNT.search(question):
+        return "order_count", ["'How many sales' was read as the number of orders."]
     if _AMBIGUOUS_REVENUE.search(question):
         return "gmv", ["'Revenue' or 'sales' was read as GMV: item value of delivered orders, without freight."]
     if _ORDERS.search(question):

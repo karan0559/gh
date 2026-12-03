@@ -184,6 +184,15 @@ def test_dispatch_questions_about_the_whole_bengaluru_operation_are_answered(cli
     assert "23.13%" in result["response"]["summary"]
 
 
+def test_how_many_sales_on_dispatch_counts_orders(client):
+    question = "how many sales happened in October 2026"
+    accepted = client.post("/v1/requests", json={"question": question, "dataset": "dispatch"}, headers=ANALYST)
+    result = wait_for(client, accepted.json()["request_id"])["result"]
+    assert result["response"]["status"] == "answered"
+    calls = [call for call in result["tool_calls"] if call["tool"] == "compute_metric"]
+    assert calls and calls[0]["args"]["metric"] == "order_count"
+
+
 def test_dispatch_origin_is_not_used_as_a_destination_filter(client):
     question = "Why were deliveries from Bengaluru to Pune late in October 2026?"
     accepted = client.post("/v1/requests", json={"question": question, "dataset": "dispatch"}, headers=ANALYST)

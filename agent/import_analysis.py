@@ -62,6 +62,8 @@ def enrich(entities: Entities, question: str, profile: ImportProfile) -> Entitie
             if match[0].lower() == "may" and not any(a <= match.start() < b for a, b in may_spans):
                 continue  # the modal verb, as in "May I see..." or "it may be"
             month = MONTHS[match[0].lower()]
+            if any(period.start.month == month for period in entities.periods):
+                continue  # already resolved from the question, with the year rules in agent.entities
             year = named_year if named_year is not None else profile.last.year - int(month > profile.last.month)
             periods.append(_month(year, month))
     periods = list({(period.start, period.end): period for period in periods}.values())
