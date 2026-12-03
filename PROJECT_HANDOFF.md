@@ -12,7 +12,35 @@ InsightPilot is a delivery analysis and exception-management application built f
 - [Delivery CSV import and practice datasets](https://insightpilot-wory.onrender.com/?dataset=uploaded)
 - [Source repository](https://github.com/karan0559/gh)
 
-The last Render check identified `pre-final`, `a015399`, from matching public assets. Deployment is on hold pending a full passing Groq run on the final code. After a reviewed revision is deployed, ask **“What was the late-delivery rate in October 2026?”** with **Fictional dispatch simulation** selected. **Download report CSV** should include **Oct 2026: 23.13%** in a **Period result** row. [Release checks and rollback](docs/FINAL_VERIFICATION.md)
+**Deployed 3 Dec 2026:** Render serves `master` at `b7f9498`. The served `app.js`, `index.html` and `workspace-import.js` are identical to that commit. `/ready` returned 200. A guest workspace returned these live answers:
+
+- Dispatch, October 2026: **23.13%** across 843 delivered orders.
+- Dispatch, “…for Bengaluru dispatch in October 2026?”: also **23.13%**.
+- Dispatch, “…to Bengaluru…”: a request to choose Pune, Delhi or Hyderabad.
+- Olist, Q1 2018: **12.88%** across 20,627 delivered orders.
+
+Answers use the fixed plan until the evaluator key is configured. See [Turn on the LLM](#turn-on-the-llm). [Release checks and rollback](docs/FINAL_VERIFICATION.md)
+
+## Turn on the LLM
+
+In this version, only an evaluator key can request LLM answers. Guests and the analyst and approver keys always use the fixed plan. The Groq key is already configured on Render.
+
+1. Generate a key on your computer with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. The command prints 43 characters. Use this key only for the evaluator. Do not reuse an analyst or approver key.
+2. In Render, open **insightpilot-wory → Environment** and add these variables:
+   - `INSIGHTPILOT_EVALUATOR_ENABLED=true`.
+   - `INSIGHTPILOT_EVALUATOR_KEY=<the key>`.
+   - `INSIGHTPILOT_EVALUATOR_REQUEST_CAP=50`. The default is 15 and the maximum is 100. The cap counts every analysis that the key starts.
+   - Optionally, set `GROQ_MODEL_MAIN` and `GROQ_MODEL_FAST` to `openai/gpt-oss-20b`, the model used for the frozen evaluation. The service now uses `gpt-oss-120b`.
+
+   Save and deploy. If `ENABLED=true` is set and the key is missing, shorter than 32 characters, or equal to another key, the service will not start.
+3. Confirm that `/v1/config` shows `"llm_available": true`.
+4. On the site, choose **Use a workspace key** and enter the evaluator key. Turn on **Use LLM** in the top bar for questions that should use the LLM. Turn it off for fixed-plan answers.
+
+Evaluator workspace limits:
+- It has its own data and history.
+- It cannot approve or send reports.
+- Free Render storage can reset the request count when the service restarts or spins down.
+- Groq’s free tier limits tokens per minute and per day. A root-cause question uses about 16K tokens and can take a minute or more.
 
 ## What works
 
@@ -57,11 +85,11 @@ Commands run after these fixes, all from this checkout:
 
 These changes alter agent code after the Groq retest. The release gate’s full Groq run should therefore use this revision.
 
-### Before release
+### Release status
 
-1. Run the full Groq evaluation on this revision. [Manual steps](docs/FINAL_VERIFICATION.md#manual-steps)
-2. Merge `verification/final-submission` into `master`. `master` is still `a015399`, which is what Render serves. Then deploy manually on Render, check `/ready`, and confirm the October dispatch figure of 23.13% in the CSV export.
-3. Decide whether ordinary private keys should lose LLM access. On this branch only the evaluator key can use the model. On the live site, both private keys can still use it. Guests cannot.
+1. Run the full Groq evaluation on `b7f9498` or later. The last full run, 14 of 15, preceded the 3 Dec fixes. [Manual steps](docs/FINAL_VERIFICATION.md#manual-steps)
+2. Done on 3 Dec: merged into `master` as a fast-forward to `b7f9498`, deployed on Render, and checked live. See the top of this file.
+3. Configure the evaluator key to enable LLM answers. See [Turn on the LLM](#turn-on-the-llm).
 
 ### Repository cleanup (3 Dec)
 
