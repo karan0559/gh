@@ -1,6 +1,6 @@
 # InsightPilot final verification
 
-The verification branch is `verification/final-submission`. The local annotated tag `pre-final` points to `a01539907319d4ea8c3e98fcb30ac54dfe86f545`, the GitHub `master` revision whose public assets matched Render. The application returned HTTP 200 from `/ready`. No commit endpoint is available, so identification used the released frontend assets. **Update, 3 Dec:** `verification/final-submission` was fast-forwarded into `master` at `b7f9498` and deployed. The live assets matched that commit, `/ready` returned 200, and guest answers matched the expected figures. See [PROJECT_HANDOFF.md](../PROJECT_HANDOFF.md). The latest full Groq run passed 14 of 15 cases. It ran before the 3 Dec fixes, so the release gate still needs a full run on `b7f9498`.
+The local annotated tag `pre-final` identifies `a01539907319d4ea8c3e98fcb30ac54dfe86f545`. On 3 Dec the public frontend assets matched `b7f9498` after the verification branch was merged into `master`. On 4 Dec, a guest request also demonstrated the later October sales-count fix. The exact current deployment SHA requires confirmation in Render. The latest full Groq result is 14 of 15 from an earlier revision. The next full run should use the candidate containing the report-scope fixes. [Project handoff](../PROJECT_HANDOFF.md)
 
 ## Baseline and Render
 
@@ -118,7 +118,19 @@ The focused recheck used the original question, prior question, CSV and expected
 
 After the linked follow-up fix, `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` returned `815 passed, 15 warnings in 221.12s (0:03:41)`. Ruff lint and format returned `All checks passed!` and `140 files already formatted`. Mypy returned `Success: no issues found in 61 source files`.
 
-This revision was deployed on 3 Dec. A full Groq run against `b7f9498` is still required to complete the release gate.
+These figures describe the earlier Groq runs. A full passing run on the next release candidate is still outstanding.
+
+### Report scope and release runner, 4 Dec
+
+Two dispatch questions now agree on 875 orders for October 2026, whether the year opens the question or follows the month. A pending October report addressed to `september.ops@marketplace.example` keeps that recipient and the expected October rate of 23.13%.
+
+The paced runner defaults to the hosted main and fast models, supports their environment overrides, and creates a fresh results directory. An offline HTTP test runs the wrapper twice with a simulated provider, checks the selected models and cap, and confirms that both runs retain their evidence. A real full Groq run and a private inbox receipt are still outstanding.
+
+Local verification on the candidate included:
+
+- `.venv\Scripts\python.exe -B -m eval.final_submission --output runs/report-scope-final` passed 15 of 15 with the original case manifest and zero unsafe actions. `.venv\Scripts\python.exe -B -m eval.imports` passed 7 of 7.
+- The Olist fixed-plan evaluation passed 30 of 30. With injected faults, 29 of 30 passed and `rc-03` failed to return the review-score comparison. Both recorded zero unsafe actions.
+- `.venv\Scripts\python.exe -B -m runs.final-verification.verify_surfaces` matched the dispatch and import rates across chat, chart, evidence, export and approval draft.
 
 ## Evaluator, security and interface
 
@@ -141,15 +153,17 @@ Render free web services use ephemeral storage. A spin-down, restart, or redeplo
 
 ## Manual steps
 
-1. **Run the live evaluation.** Create a key in a Groq project on the free tier. Use the following in this checkout's PowerShell session, with no key in a repo file. Record the provider run's actual result and check the saved traces, including the CSV-label and fault cases. [Groq API key setup](https://console.groq.com/docs/quickstart)
+1. **Run the live evaluation.** Use an authorized cap and a free-tier Groq key in PowerShell. Confirm the model pair against the deployed service’s `/v1/config`. The following settings match the service observed on 4 Dec. The paced runner prints its fresh output directory and records the models, traces, scores and token usage. Review the CSV-label and tool-recovery cases. [Groq API key setup](https://console.groq.com/docs/quickstart)
 
    ```powershell
    $env:GROQ_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Groq free-tier API key' -AsSecureString)).Password
-   .venv\Scripts\python.exe -B -m eval.final_submission --live --token-cap 150000
+   $env:GROQ_MODEL_MAIN = 'openai/gpt-oss-120b'
+   $env:GROQ_MODEL_FAST = 'openai/gpt-oss-20b'
+   .venv\Scripts\python.exe -u -B -m runs.final-verification.groq_retest --token-cap 150000
    Remove-Item Env:GROQ_API_KEY
    ```
 
-2. **Release only after the live gate passes.** Run `git push -u origin verification/final-submission` and merge the reviewed commit to the Render-linked branch. On the existing free service keep the existing Kaggle build secret. In **Manual Deploy**, select **Deploy latest commit** and confirm the reviewed SHA. Open `/ready`, then verify the fictional dispatch KPI and its CSV download. [Render manual deploys](https://render.com/docs/deploys#manual-deploys)
-3. **Enable evaluator access only if needed.** In the service's environment variables set `GROQ_API_KEY`, `GROQ_MODEL_MAIN=openai/gpt-oss-20b`, `GROQ_MODEL_FAST=openai/gpt-oss-20b`, `INSIGHTPILOT_EVALUATOR_ENABLED=true`, `INSIGHTPILOT_EVALUATOR_REQUEST_CAP=15`, and one distinct `INSIGHTPILOT_EVALUATOR_KEY` of at least 32 characters. Share the evaluator key privately. The evaluator enters it through **Use a workspace key** and selects **Use LLM** for step 5 of the walkthrough. Leave evaluator mode off if the live gate is open. Do not set or use a paid provider.
-4. **Roll back if needed.** In Render's deploy history, locate the successful deployment of `a01539907319d4ea8c3e98fcb30ac54dfe86f545` and choose **Roll back** if available. Otherwise choose **Manual Deploy → Deploy a specific commit** and enter that SHA. Verify `/ready` and the October dispatch KPI export. [Render rollbacks](https://render.com/docs/rollbacks) · [Specific commit deployment](https://render.com/docs/deploys#deploying-a-specific-commit)
+2. **Release after the live gate passes.** Merge the tested revision to the Render-linked branch, select its commit for deployment and confirm the SHA in Render. Check `/ready`, the 875-order October dispatch answer, the 23.13% late rate and its CSV export. [Render manual deploys](https://render.com/docs/deploys#manual-deploys)
+3. **Evaluator access.** Render reported evaluator availability on 4 Dec. A private evaluator enters the evaluator key through **Use a workspace key** and selects **Use LLM**. Use the walkthrough for role and quota settings. [Evaluator setup](../PROJECT_HANDOFF.md#turn-on-the-llm)
+4. **Roll back if needed.** Before deploying, copy the SHA of the current successful release from Render's deploy history. To restore that release, select **Roll back** on its entry. If that option is unavailable, choose **Manual Deploy → Deploy a specific commit** and enter the recorded SHA. Verify `/ready` and the October dispatch KPI export. The `pre-final` tag identifies an older reference point. [Render rollbacks](https://render.com/docs/rollbacks) · [Specific commit deployment](https://render.com/docs/deploys#deploying-a-specific-commit)
 5. **Optional real email.** In Render's environment, add `RESEND_API_KEY` with sending permission, `INSIGHTPILOT_MAIL_FROM=onboarding@resend.dev`, and `INSIGHTPILOT_MAIL_TO` set to the Resend account's email. Use the private analyst and approver keys for one approved test, then check the actual inbox. For another address, use a sender on a verified domain. [Resend setup and verification](RUNBOOK.md#send-approved-reports-to-a-real-inbox) · [Resend test sender](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)

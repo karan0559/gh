@@ -10,14 +10,14 @@ import statistics
 import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any
 from unittest.mock import patch
 
 import httpx
 
 from agent.graph import AgentDeps, run_question
-from agent.llm import GROQ_BASE_URL, OpenAICompatibleProvider
+from agent.llm import GROQ_BASE_URL, OpenAICompatibleProvider, Tier
 from agent.registry import ToolCall, execute_with_retries
 from data.imports import ImportInput, UploadField, inspect_import, materialize
 from eval.run import answer_text, states_number
@@ -113,6 +113,23 @@ class BudgetTransport(httpx.BaseTransport):
         return response
 
 
+def groq_models() -> dict[Tier, str]:
+    """Match the Render blueprint by default and honor the same environment overrides as the app."""
+    return {
+        "main": os.environ.get("GROQ_MODEL_MAIN") or "openai/gpt-oss-120b",
+        "fast": os.environ.get("GROQ_MODEL_FAST") or "openai/gpt-oss-20b",
+    }
+
+
+def new_live_output(requested: Path | None) -> Path:
+    if requested is not None:
+        requested.mkdir(parents=True, exist_ok=False)
+        return requested
+    root = Path("runs/final-verification")
+    root.mkdir(parents=True, exist_ok=True)
+    return Path(mkdtemp(prefix="groq-run-", dir=root))
+
+
 def evaluate(args: argparse.Namespace) -> int:
     provider, budget = None, None
     if args.live:
@@ -124,7 +141,7 @@ def evaluate(args: argparse.Namespace) -> int:
             "groq",
             GROQ_BASE_URL,
             key,
-            {"fast": "openai/gpt-oss-20b", "main": "openai/gpt-oss-20b"},
+            groq_models(),
             transport=budget,
             sleep=lambda delay: None,
         )
@@ -224,6 +241,7 @@ def evaluate(args: argparse.Namespace) -> int:
         "stop_reason": budget.stop_reason if budget else None,
     }
     if budget:
+        summary["models"] = groq_models()
         budget.transport.close()
     (args.output / f"{mode}-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
@@ -242,12 +260,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--token-cap", type=int)
-    parser.add_argument("--output", type=Path, default=Path("runs/final-verification"))
+    parser.add_argument("--output", type=Path, help="Live runs require a new directory. By default one is created.")
     args = parser.parse_args()
     if args.live and (not args.token_cap or args.token_cap <= 0):
         parser.error("Live mode requires a positive --token-cap.")
     if args.live and not os.environ.get("GROQ_API_KEY"):
         parser.error("GROQ_API_KEY is absent from the process environment. No live requests were made.")
+    if args.live:
+        try:
+            args.output = new_live_output(args.output)
+        except FileExistsError:
+            parser.error("Use a new output directory to preserve the existing evidence.")
+        print(f"Live results: {args.output}", flush=True)
+    elif args.output is None:
+        args.output = Path("runs/final-verification")
     return evaluate(args)
 
 

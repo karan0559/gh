@@ -29,7 +29,7 @@ delivery fields. [CSV workflow](#analyze-a-delivery-csv)
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
 A pending approval survived local container replacement on a named volume and produced one mock email after approval.
-The frozen fixed-plan evaluation passed 15 of 15. The full Groq retest improved from 10 to 14 of 15, with zero unsafe actions. The only regression was a linked follow-up that asked for clarification despite inheriting the correct dates and metric. After the fix, that case passed a focused Groq recheck. Commit `b7f9498` was deployed on 3 Dec 2026 and checked live. A complete Groq run against it is still pending. LLM answers require the evaluator key. [Turn on the LLM](PROJECT_HANDOFF.md#turn-on-the-llm) Raw dispatch and import rates agreed with the chat, chart, evidence, CSV download, and approval draft. [Final verification and commands](docs/FINAL_VERIFICATION.md)
+The frozen fixed-plan evaluation passed 15 of 15. The latest complete Groq run passed 14 of 15 on an earlier revision with zero unsafe actions. The linked follow-up subsequently passed a focused live recheck. On 4 Dec the public guest workspace returned 875 October dispatch orders and a 23.13% late-delivery rate. The release candidate still needs a full Groq run with the hosted model pair. [Final verification and commands](docs/FINAL_VERIFICATION.md) · [Evaluator setup](PROJECT_HANDOFF.md#turn-on-the-llm)
 
 ![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
 

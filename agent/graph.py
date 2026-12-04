@@ -33,6 +33,7 @@ from agent.entities import (
     resolve_periods,
     share_analysis_intent,
     share_subject,
+    without_email_addresses,
 )
 from agent.guardrails import injection_reason, personal_data_in
 from agent.llm import LLMError, LLMProvider, TokenUsage, ask_json
@@ -195,6 +196,7 @@ class AgentNodes:
                 }
             )
         blocked = injection_reason(question)
+        question = without_email_addresses(question)
         if blocked:
             return {
                 "intent": "unknown",
@@ -416,7 +418,7 @@ class AgentNodes:
     def retrieve(self, state: AgentState) -> dict[str, Any]:
         """Glossary lookups run on every data question, so definitions and the playbook shape the plan."""
         intent, entities = state["intent"], _entities(state)
-        terms = [state["question"]] if intent == "definition" else []
+        terms = [without_email_addresses(state["question"])] if intent == "definition" else []
         if entities.metric and intent != "definition":
             terms.append(entities.metric.replace("_", " "))
         if intent == "root_cause":
@@ -435,7 +437,7 @@ class AgentNodes:
 
     def plan(self, state: AgentState) -> dict[str, Any]:
         intent, entities, calls = state["intent"], _entities(state), _calls(state)
-        fixed = fallback.first_steps(intent, entities, state["question"])
+        fixed = fallback.first_steps(intent, entities, without_email_addresses(state["question"]))
         if state["mode"] != "llm":
             return {"pending_steps": _steps_json(fixed), "trace": [_plan_trace("plan", "Fixed plan.", fixed)]}
         tally = TokenUsage()
