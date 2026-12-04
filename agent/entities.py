@@ -37,7 +37,13 @@ _MONTH_WORDS = "|".join(sorted({*_MONTHS, *(name[:3] for name in _MONTHS), "sept
 _QUARTER_YEAR_FIRST = re.compile(r"\b(\d{4})[\s-]*Q([1-4])\b", re.I)
 _QUARTER = re.compile(r"\bQ([1-4])(?:\s*(?:of\s+)?(?:FY\s*)?(\d{4}))?\b", re.I)
 _HALF = re.compile(r"\b(?:(first|second)\s+half\s+(?:of\s+)?(\d{4})|H([12])\s*(\d{4}))\b", re.I)
-_MONTH = re.compile(rf"\b({_MONTH_WORDS})\.?\s+(?:of\s+)?(\d{{4}})\b", re.I)
+_MONTH = re.compile(rf"\b({_MONTH_WORDS})\.?\s+(?:(?:of|in)\s+)?(\d{{4}})\b", re.I)
+_YEAR_SCOPE = re.compile(
+    r"\b(?:in|during|for)\s+(?:the\s+year\s+)?(20\d{2})\b"
+    r"(?!\s*,?\s*(?:and|or|against|versus|vs|compared)\b)",
+    re.I,
+)
+_CLAUSE_END = re.compile(r"[;.!?]")
 # A month named without a year ("in october"). Full names only, so "mar" or "jun" in prose is not read as a month, and
 # "may" only after a date word or another month, so "may I see" or "it may be" stays a verb.
 _BARE_MONTH = re.compile(rf"\b({'|'.join(name for name in _MONTHS if name != 'may')}|sept)\b", re.I)
@@ -276,6 +282,23 @@ def _extract_periods(question: str, window: DataWindow) -> tuple[list[NamedPerio
     for match in _QUARTER.finditer(text):
         found.append((match.start(), _quarter_period(int(match[2]), int(match[1])) if match[2] else int(match[1])))
     text = _QUARTER.sub(blank, text)
+    # A year introducing a clause supplies its months' year. Keep independent years as full periods.
+    scope_limit = len(text)
+    for scope in reversed(list(_YEAR_SCOPE.finditer(text))):
+        punctuation = _CLAUSE_END.search(text, scope.end(), scope_limit)
+        scope_end = punctuation.start() if punctuation else scope_limit
+        scope_limit = scope.start()
+        year = int(scope[1])
+        used = False
+        for index, (pos, item) in enumerate(found):
+            if scope.end() <= pos < scope_end:
+                if isinstance(item, _BareMonth):
+                    found[index] = (pos, _month_period(year, item.month))
+                    used = True
+                elif isinstance(item, NamedPeriod) and item.kind == "month" and item.start.year == year:
+                    used = True
+        if used:
+            text = text[: scope.start(1)] + " " * len(scope[1]) + text[scope.end(1) :]
     for match in _YEAR.finditer(text):
         found.append((match.start(), _year_period(int(match[1]))))
     for match in _LATEST_QUARTER.finditer(text):
@@ -400,8 +423,14 @@ def _group_by(question: str) -> GroupBy | None:
     return None
 
 
+def without_email_addresses(question: str) -> str:
+    return _EMAIL.sub(" ", question)
+
+
 def extract_entities(question: str, window: DataWindow = HISTORICAL_WINDOW) -> Entities:
     """Read everything the question states explicitly. Nothing here calls a model."""
+    emails = _unique(_EMAIL.findall(question))
+    question = without_email_addresses(question)
     periods, period_notes = _extract_periods(question, window)
     metric, metric_notes = _detect_metric(question)
     group_by = _group_by(question)
@@ -410,10 +439,10 @@ def extract_entities(question: str, window: DataWindow = HISTORICAL_WINDOW) -> E
     minimum = _MIN_ORDERS.search(question)
     return Entities(
         metric=metric,
-        states=_states(_EMAIL.sub("", question)),
+        states=_states(question),
         periods=periods,
         seller_ids=_unique([value.lower() for value in _SELLER_ID.findall(question)]),
-        emails=_unique(_EMAIL.findall(question)),
+        emails=emails,
         group_by=group_by,
         comparison="year_on_year" if _YEAR_ON_YEAR.search(question) else None,
         stage=bool(_STAGE.search(question)),

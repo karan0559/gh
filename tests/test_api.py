@@ -184,13 +184,33 @@ def test_dispatch_questions_about_the_whole_bengaluru_operation_are_answered(cli
     assert "23.13%" in result["response"]["summary"]
 
 
-def test_how_many_sales_on_dispatch_counts_orders(client):
-    question = "how many sales happened in October 2026"
+@pytest.mark.parametrize(
+    "question", ["how many sales happened in October 2026", "In 2026, how many sales happened in October?"]
+)
+def test_how_many_sales_on_dispatch_counts_orders(client, question):
     accepted = client.post("/v1/requests", json={"question": question, "dataset": "dispatch"}, headers=ANALYST)
     result = wait_for(client, accepted.json()["request_id"])["result"]
     assert result["response"]["status"] == "answered"
+    assert "875" in result["response"]["summary"]
     calls = [call for call in result["tool_calls"] if call["tool"] == "compute_metric"]
     assert calls and calls[0]["args"]["metric"] == "order_count"
+
+
+def test_month_in_report_recipient_preserves_october_draft(client):
+    address = "september.ops@marketplace.example"
+    accepted = client.post(
+        "/v1/requests",
+        json={
+            "question": f"Email the October 2026 late-delivery report to {address}.",
+            "dataset": "dispatch",
+        },
+        headers=ANALYST,
+    )
+    job = wait_for(client, accepted.json()["request_id"])
+    assert pending_action(job)
+    draft = client.get("/v1/approvals", headers=APPROVER).json()[0]["proposed_args"]
+    assert draft["to"] == [address]
+    assert "23.13%" in draft["body"] and "Sep 2026" not in draft["body"]
 
 
 def test_dispatch_origin_is_not_used_as_a_destination_filter(client):

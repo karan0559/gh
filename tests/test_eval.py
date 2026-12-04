@@ -9,12 +9,16 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import json
+import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 from eval.cases import CASES
+from eval.final_submission import groq_models
 from eval.freeze import (
     CASES_FILE,
     definitions_sha256,
@@ -31,6 +35,52 @@ SPECS = [
     (f"{item['id']}:{name}", spec) for item in CASES for name, spec in item["numbers"].items()
 ]  # every numeric expectation in the evaluation
 TOLERANCE = {"order_count": 0, "gmv": 0.01}
+
+
+def test_paced_retest_records_model_pair_and_preserves_previous_evidence(tmp_path, monkeypatch):
+    runner = importlib.import_module("runs.final-verification.groq_retest")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GROQ_MODEL_MAIN", raising=False)
+    monkeypatch.delenv("GROQ_MODEL_FAST", raising=False)
+    assert groq_models() == {"main": "openai/gpt-oss-120b", "fast": "openai/gpt-oss-20b"}
+    monkeypatch.setenv("GROQ_MODEL_MAIN", "test-main")
+    monkeypatch.setenv("GROQ_MODEL_FAST", "test-fast")
+    monkeypatch.setenv("GROQ_API_KEY", "local-test")
+    monkeypatch.setattr(sys, "argv", ["groq_retest", "--token-cap", "25000"])
+    monkeypatch.setattr(
+        httpx, "get", lambda *a, **kw: httpx.Response(200, json={"data": [{"id": "test-main"}, {"id": "test-fast"}]})
+    )
+    attempts = []
+
+    def completion(request):
+        model = json.loads(request.content)["model"]
+        attempts.append(model)
+        if model == "test-fast":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"intent":"kpi_lookup","confidence":0.9,"metric":"late_delivery_rate"}'
+                            }
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                },
+            )
+        return httpx.Response(403, json={"error": {"message": "Test stop"}})
+
+    monkeypatch.setattr(httpx, "HTTPTransport", lambda **kw: httpx.MockTransport(completion))
+    for _ in range(2):
+        assert runner.main() == 1
+    folders = list((tmp_path / "runs/final-verification").iterdir())
+    assert len(folders) == 2 and attempts == ["test-fast", "test-main"] * 2
+    for folder in folders:
+        summary = json.loads((folder / "live-summary.json").read_text(encoding="utf-8"))
+        ledger = json.loads((folder / "transport.json").read_text(encoding="utf-8"))
+        assert summary["models"] == ledger["models"] == groq_models()
+        assert ledger["peak_reservation"] <= ledger["cap"] == 25000
 
 
 def test_the_frozen_file_matches_the_definitions():

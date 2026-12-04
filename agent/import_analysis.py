@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from agent.entities import Entities, NamedPeriod
+from agent.entities import Entities, NamedPeriod, without_email_addresses
 from agent.schemas import PlannedStep
 from data.imports import ImportProfile
 
@@ -46,19 +46,17 @@ def _month(year: int, month: int) -> NamedPeriod:
 
 def enrich(entities: Entities, question: str, profile: ImportProfile) -> Entities:
     """Resolve dataset-relative dates without implying that the file is a live feed."""
+    question = without_email_addresses(question)
     periods = list(entities.periods)
     notes = list(entities.assumptions)
     groups = entities.group_by
     if all(period.kind == "month" for period in periods):
         named_year = periods[0].start.year if periods else None
-        date_text = question
-        for address in entities.emails:
-            date_text = date_text.replace(address, " " * len(address))
-        if RELATIVE_MONTH.search(date_text):
+        if RELATIVE_MONTH.search(question):
             periods.append(_month(profile.last.year, profile.last.month))
             notes.append("Last month refers to the latest month present in this import.")
-        may_spans = [match.span() for match in MAY_AS_MONTH.finditer(date_text)]
-        for match in NAMED_MONTH.finditer(date_text):
+        may_spans = [match.span() for match in MAY_AS_MONTH.finditer(question)]
+        for match in NAMED_MONTH.finditer(question):
             if match[0].lower() == "may" and not any(a <= match.start() < b for a, b in may_spans):
                 continue  # the modal verb, as in "May I see..." or "it may be"
             month = MONTHS[match[0].lower()]

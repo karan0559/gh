@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from agent.entities import Entities, NamedPeriod
+from agent.entities import Entities, NamedPeriod, without_email_addresses
 from agent.registry import ToolCall, digest_call, tool_catalogue
 from agent.verify import Problem
 
@@ -73,12 +73,12 @@ def results_block(calls: Sequence[ToolCall], include_documents: bool = False) ->
 
 
 def interpret_user(question: str) -> str:
-    return f"Question: {question}"
+    return f"Question: {without_email_addresses(question)}"
 
 
 def plan_user(question: str, intent: str, entities: Entities, calls: Sequence[ToolCall], steps_per_turn: int) -> str:
     return (
-        f"Question: {question}\nFACTS: {facts_block(intent, entities)}\n"
+        f"{interpret_user(question)}\nFACTS: {facts_block(intent, entities)}\n"
         f"Documents:\n{documents_block(calls)}\n"
         f"Plan the first steps, at most {steps_per_turn}. Steps can run together if none needs another's result."
     )
@@ -95,7 +95,7 @@ def reflect_user(
 ) -> str:
     groups = "periods or groups" if entities.upload_dimensions is not None else "states or sellers"
     return (
-        f"Question: {question}\nFACTS: {facts_block(intent, entities)}\n"
+        f"{interpret_user(question)}\nFACTS: {facts_block(intent, entities)}\n"
         f"Documents:\n{documents_block(calls)}\n"
         f"Results so far:\n{results_block(calls)}\n"
         f"Budget: {turns_left} more turns and {calls_left} more tool calls.\n"
@@ -114,7 +114,8 @@ def draft_user(
     problems: Sequence[Problem] = (),
 ) -> str:
     text = (
-        f"Question: {question}\nFACTS: {facts_block(intent, entities)}\nAssumptions to state: {entities.assumptions}\n"
+        f"{interpret_user(question)}\nFACTS: {facts_block(intent, entities)}\n"
+        f"Assumptions to state: {entities.assumptions}\n"
         f"Results:\n{results_block(calls, include_documents=True)}"
     )
     if problems:

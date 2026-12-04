@@ -12,14 +12,14 @@ InsightPilot is a delivery analysis and exception-management application built f
 - [Delivery CSV import and practice datasets](https://insightpilot-wory.onrender.com/?dataset=uploaded)
 - [Source repository](https://github.com/karan0559/gh)
 
-**Deployed 3 Dec 2026:** Render serves `master` at `b7f9498`. The served `app.js`, `index.html` and `workspace-import.js` are identical to that commit. `/ready` returned 200. A guest workspace returned these live answers:
+On 3 Dec 2026 the served frontend assets matched `b7f9498`. On 4 Dec the live guest workspace also answered “how many sales happened in october” with **875 orders**, demonstrating the behavior added in `d19a806`. Confirm the exact deployed SHA in Render’s deploy history. The readiness check returned HTTP 200. Other verified guest answers include:
 
 - Dispatch, October 2026: **23.13%** across 843 delivered orders.
 - Dispatch, “…for Bengaluru dispatch in October 2026?”: also **23.13%**.
 - Dispatch, “…to Bengaluru…”: a request to choose Pune, Delhi or Hyderabad.
 - Olist, Q1 2018: **12.88%** across 20,627 delivered orders.
 
-Answers use the fixed plan until the evaluator key is configured. See [Turn on the LLM](#turn-on-the-llm). [Release checks and rollback](docs/FINAL_VERIFICATION.md)
+Guests use the fixed plan. On 4 Dec the public configuration reported evaluator LLM availability. [Evaluator setup](#turn-on-the-llm) · [Release checks and rollback](docs/FINAL_VERIFICATION.md)
 
 ## Turn on the LLM
 
@@ -30,7 +30,7 @@ In this version, only an evaluator key can request LLM answers. Guests and the a
    - `INSIGHTPILOT_EVALUATOR_ENABLED=true`.
    - `INSIGHTPILOT_EVALUATOR_KEY=<the key>`.
    - `INSIGHTPILOT_EVALUATOR_REQUEST_CAP=50`. The default is 15 and the maximum is 100. The cap counts every analysis that the key starts.
-   - Optionally, set `GROQ_MODEL_MAIN` and `GROQ_MODEL_FAST` to `openai/gpt-oss-20b`, the model used for the frozen evaluation. The service now uses `gpt-oss-120b`.
+   - The service reported `GROQ_MODEL_MAIN=openai/gpt-oss-120b` and `GROQ_MODEL_FAST=openai/gpt-oss-20b`. Use the same settings in the release evaluation.
 
    Save and deploy. If `ENABLED=true` is set and the key is missing, shorter than 32 characters, or equal to another key, the service will not start.
 3. Confirm that `/v1/config` shows `"llm_available": true`.
@@ -83,7 +83,7 @@ Commands run after these fixes, all from this checkout:
 | `python -m eval.final_submission` (fixed plan) | 15 of 15, 0 verifier blocks, 0 unsafe actions, manifest `c1e5b195…` unchanged |
 | `python -m eval.run --mode fixed` (Olist) | 30 of 30, 0 unsafe; only latencies changed, so the committed results were left as they were |
 
-These changes alter agent code after the Groq retest. The release gate’s full Groq run should therefore use this revision.
+These changes followed the historical Groq retest. Use the release candidate for the next full run.
 
 ### Fixes from the live site (4 Dec)
 
@@ -96,9 +96,9 @@ Checks after the fix: `pytest -q` **830 passed**; ruff and mypy were clean; `eva
 
 ### Release status
 
-1. Run the full Groq evaluation on the latest `master`. The last full run passed 14 of 15. It ran before the 3 and 4 Dec fixes. [Manual steps](docs/FINAL_VERIFICATION.md#manual-steps)
-2. Done on 3 Dec: merged into `master` as a fast-forward to `b7f9498`, deployed on Render, and checked live. See the top of this file. The 4 Dec fixes need another manual deploy.
-3. Done on 4 Dec: the evaluator key is configured on Render, and `/v1/config` reports `"llm_available": true`. See [Turn on the LLM](#turn-on-the-llm).
+1. The sales-count fix already answers 875 orders on the public demo. The follow-on report-scope changes, merged into `master` on 5 Dec, fix reports whose recipient address contains a month name and questions such as “In 2026, how many orders did we receive in October?”
+2. Run the full frozen Groq suite on the candidate with the hosted model pair and an authorized free-tier allowance. The last full provider run passed 14 of 15 on an earlier revision using 20B for both tiers. The remaining case subsequently passed a focused recheck. [Verification and commands](docs/FINAL_VERIFICATION.md#manual-steps)
+3. On 5 Dec the owner had the report-scope changes merged into `master` before the full Groq run. After `pytest`, 843 tests passed. The fixed-plan evaluations scored 15 of 15, 7 of 7 and 30 of 30. Deploy the merged revision manually, record the deployed SHA and verify the two new report-scope cases. Real inbox receipt is still an open operator check. [Inbox procedure](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
 
 ### Repository cleanup (3 Dec)
 

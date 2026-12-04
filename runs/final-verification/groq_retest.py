@@ -6,8 +6,10 @@ import argparse
 import getpass
 import json
 import os
+import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -17,13 +19,19 @@ from .groq_paced import PacedBudgetTransport
 
 
 def main() -> int:
-    output = Path("runs/final-verification/groq-retest")
-    if output.exists():
-        print("Retest output already exists. Preserving the previous run.", flush=True)
-        return 2
-    key = getpass.getpass("Groq key (hidden): ").strip()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--token-cap", type=int, default=150_000)
+    parser.add_argument("--output", type=Path, help="An unused directory. Defaults to a new directory per run.")
+    args = parser.parse_args()
+    if args.token_cap <= 0:
+        parser.error("--token-cap must be positive.")
+    if args.output is not None and args.output.exists():
+        parser.error("Use a new output directory to preserve the existing evidence.")
+    key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not key and sys.stdin.isatty():
+        key = getpass.getpass("Groq key (hidden): ").strip()
     if not key:
-        print("The Groq key is empty.", flush=True)
+        print("Set GROQ_API_KEY in the process environment.", flush=True)
         return 2
     try:
         response = httpx.get(f"{run.GROQ_BASE_URL}/models", headers={"Authorization": f"Bearer {key}"}, timeout=20.0)
@@ -33,12 +41,17 @@ def main() -> int:
     print(f"Groq models authentication check: HTTP {response.status_code}.", flush=True)
     if response.status_code != 200:
         return 2
-    model = "openai/gpt-oss-20b"
-    if model not in {entry["id"] for entry in response.json()["data"]}:
-        print(f"Groq key has no access to {model}.", flush=True)
+    models = run.groq_models()
+    missing = set(models.values()) - {entry["id"] for entry in response.json()["data"]}
+    if missing:
+        print(f"Groq key has no access to {', '.join(sorted(missing))}.", flush=True)
         return 2
 
-    cap = 150_000
+    try:
+        output = run.new_live_output(args.output)
+    except FileExistsError:
+        parser.error("Use a new output directory to preserve the existing evidence.")
+    print(f"Live results: {output}, models: {models}, token cap: {args.token_cap}", flush=True)
     used: list[PacedBudgetTransport] = []
 
     def transport(token_cap: int) -> PacedBudgetTransport:
@@ -46,17 +59,16 @@ def main() -> int:
         used.append(paced)
         return paced
 
-    run.BudgetTransport = transport
-    os.environ["GROQ_API_KEY"] = key
     started = time.monotonic()
     try:
-        return run.evaluate(argparse.Namespace(live=True, token_cap=cap, output=output))
+        with patch.object(run, "BudgetTransport", transport), patch.dict(os.environ, GROQ_API_KEY=key):
+            return run.evaluate(argparse.Namespace(live=True, token_cap=args.token_cap, output=output))
     finally:
-        os.environ.pop("GROQ_API_KEY", None)
         if used:
             budget = used[0]
             stats = {
                 "cap": budget.cap,
+                "models": models,
                 "peak_reservation": budget.peak_reservation,
                 "reserved": budget.reserved,
                 "provider_reported_tokens": budget.reported,

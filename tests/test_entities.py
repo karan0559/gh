@@ -43,6 +43,15 @@ def resolved(question: str):
         ("late deliveries in 2018 Q1", ["Q1 2018"]),
         ("late deliveries in Q1 of 2018", ["Q1 2018"]),
         ("in March 2018", ["Mar 2018"]),
+        ("In 2017, how many orders did we receive in October?", ["Oct 2017"]),
+        ("How many orders in 2017 were delivered in October?", ["Oct 2017"]),
+        ("Orders for 2017 in September and for 2018 in March?", ["Sep 2017", "Mar 2018"]),
+        ("During 2017 compare September and October", ["Sep 2017", "Oct 2017"]),
+        ("In 2017, compare Oct 2017 and November", ["Oct 2017", "Nov 2017"]),
+        ("Orders in October in 2017", ["Oct 2017"]),
+        ("Compare 2017 versus October 2018", ["2017", "Oct 2018"]),
+        ("In 2017 versus October, how did orders compare?", ["2017", "Oct 2017"]),
+        ("In 2017, orders in June; in 2018, orders in May?", ["Jun 2017", "May 2018"]),
         ("in mar 2018", ["Mar 2018"]),
         ("in the first half of 2018", ["H1 2018"]),
         ("in H2 2017", ["H2 2017"]),
@@ -96,6 +105,14 @@ def test_seller_ids_and_emails_are_extracted_and_normalised():
     entities = extract_entities(f"Flag seller {SELLER.upper()} and email ops@marketplace.example")
     assert entities.seller_ids == [SELLER]
     assert entities.emails == ["ops@marketplace.example"]
+
+
+def test_report_recipient_cannot_supply_a_period_or_metric():
+    address = "september.sales@october.example"
+    entities = extract_entities(f"Email the October 2026 report to {address}.", DISPATCH_WINDOW)
+    assert entities.emails == [address]
+    assert [period.label for period in entities.periods] == ["Oct 2026"]
+    assert entities.metric is None
 
 
 @pytest.mark.parametrize(

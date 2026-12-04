@@ -2,7 +2,7 @@
 
 ## Incedo evaluator walkthrough
 
-Use the final verification branch locally while the release is held. Start the app with `python -m api` after preparing Olist, or use the fixture image. Keep a separate browser session for the public approval demo. [Local setup](../README.md#run-it)
+Use the public workspace for the deployed walkthrough. Until the latest `master` is deployed, run it locally to show the report-scope fixes with `python -m api` after preparing Olist, or build its fixture image. Keep a separate browser session for the guest approval demo. [Local setup](../README.md#run-it)
 
 1. **Introduce the problem.** A delivery manager needs to locate a rise in lateness, check the evidence, and review a report before sending it.
 2. **Show the datasets.** Explain that Bengaluru is the fictional dispatch origin and Pune, Delhi, and Hyderabad are its destinations. Historical Olist uses anonymized marketplace orders.
