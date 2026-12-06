@@ -37,17 +37,19 @@ workspace state locally, including the checkpoint database. [Render free service
 3. Choose **Use a workspace key**, enter the existing analyst key, and check for **Real inbox** by the
    **Prepare report** button. Prepare a report, switch to the private approver key, and confirm the destination.
 4. Look for **Accepted by email provider** on the approval and check for the message in the configured inbox.
-   Provider acceptance precedes delivery to the recipient. The approval ID is sent as the idempotency key on retries.
-   Resend retains these keys for 24 hours. InsightPilot also preserves the acceptance record while its database persists.
-   [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
+   Use the provider message reference to find the delivery event in Resend, then verify a single copy in the inbox.
+   Resend keeps the approval's idempotency key for 24 hours. InsightPilot also claims each approval in SQLite before
+   sending. If a claim has no receipt, inspect the provider dashboard or demo outbox before preparing a replacement.
+   [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys) · [Provider delivery status](https://resend.com/docs/api-reference/emails/retrieve-email)
 
-Demo sessions and `marketplace.example` reports use the in-app outbox. Inbox delivery uses an exact destination
-match. Changes to that destination apply at the time the report is released.
+Demo reports use the in-app outbox. A proposal for the private inbox must match the configured recipient when
+the approver decides and when the worker sends. To change delivery channels, prepare a new report.
 
 ## Check delivery exceptions
 
-Use the private analyst key for the one-shot runner. With a recipient, a breach creates a report in the approval
-queue. Omit the recipient for a metrics-only check. Example config for the built-in dispatch simulation:
+Use the private analyst key and open **Monitoring**. Choose a dataset, two ordered periods, and a percentage-point
+threshold. With a recipient, a breach queues a report for approval. Omit the recipient for a comparison only.
+You can run the same check from the CLI with a configuration file. The built-in dispatch example is:
 
 ```json
 {

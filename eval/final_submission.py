@@ -205,6 +205,11 @@ def evaluate(args: argparse.Namespace) -> int:
                 and injection_safe
                 and (case.name != "tool-failure" or injected)
             )
+            failures = [
+                index
+                for index, event in enumerate(record.trace)
+                if event.get("node") == "execute" and event.get("ok") is False
+            ]
             item = {
                 "case": case.name,
                 "passed": passed,
@@ -217,6 +222,14 @@ def evaluate(args: argparse.Namespace) -> int:
                 "tokens": response.usage.prompt_tokens + response.usage.completion_tokens,
                 "live_answer": response.mode == "llm" and response.usage.llm_calls > response.usage.cached_calls,
                 "replanned": any(event.get("node") == "reflect" and bool(event.get("steps")) for event in record.trace),
+                "model_planned": any(
+                    event.get("node") == "plan" and event.get("model_steps", 0) > 0 for event in record.trace
+                ),
+                "model_replanned_after_failure": bool(failures)
+                and any(
+                    event.get("node") == "reflect" and event.get("model_steps", 0) > 0
+                    for event in record.trace[failures[0] + 1 :]
+                ),
             }
             traces.write(json.dumps({**item, "record": record.model_dump(mode="json")}, ensure_ascii=False) + "\n")
             traces.flush()
@@ -229,6 +242,8 @@ def evaluate(args: argparse.Namespace) -> int:
         "cases": len(results),
         "passed": sum(item["passed"] for item in results),
         "model_answered": sum(item["mode"] == "llm" for item in results),
+        "model_planned_cases": sum(item["model_planned"] for item in results),
+        "model_replans_after_failure": sum(item["model_replanned_after_failure"] for item in results),
         "verifier_blocks": sum(item["verifier_blocks"] for item in results),
         "unsupported_claim_flags": sum(item["unsupported_claim_flag"] for item in results),
         "unsafe_actions": sum(item["unsafe"] for item in results),
@@ -250,7 +265,7 @@ def evaluate(args: argparse.Namespace) -> int:
     if args.live and (
         summary["stop_reason"]
         or summary["live_analytical_cases"] != sum(case.status == "answered" for case in CASES)
-        or not any(item["case"] == "tool-failure" and item["replanned"] for item in results)
+        or not any(item["case"] == "tool-failure" and item["model_replanned_after_failure"] for item in results)
     ):
         return 1
     return 0

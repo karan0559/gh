@@ -30,6 +30,15 @@ def test_v1_and_the_older_alias_both_answer(client):
     assert client.get("/v1/config").json() == client.get("/api/config").json()
 
 
+def test_failed_key_attempts_share_one_limit_and_valid_keys_still_work(client):
+    for _ in range(6):
+        assert client.post("/v1/login", json={"key": "incorrect"}).status_code == 401
+        assert client.get("/api/datasets", headers={"X-API-Key": "incorrect"}).status_code == 401
+    refused = client.post("/api/login", json={"key": "incorrect"})
+    assert refused.status_code == 429 and 1 <= int(refused.headers["retry-after"]) <= 60
+    assert client.get("/v1/datasets", headers=ANALYST).status_code == 200
+
+
 def test_the_page_calls_only_v1():
     script = (UI_DIR / "app.js").read_text(encoding="utf-8")
     assert "/v1/requests" in script and "/api/" not in script

@@ -21,15 +21,18 @@ simulation and can also switch to Olist. **Try a live comparison** opens `/try` 
 **Prepare report** drafts and queues a report for approval. Demo users see the result in their own outbox.
 Private workspaces can send an approved report to a configured inbox. [Setup](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
 
-**Uploaded delivery CSV · agent analysis** maps a delivery export, shows data quality and a preview, and saves the normalized
-records to the workspace. See the monthly delivery trend, then ask a question, inspect its evidence, follow up,
-and prepare or export a report. **Uploaded CSV · browser only** shows immediate charts from recognized sales or
-delivery fields. [CSV workflow](#analyze-a-delivery-csv)
+**Delivery CSV · workspace** automatically previews a selected file and its monthly trend before
+you save the mapped records. **CSV charts · browser only** shows charts without uploading the file. Delivery
+trends in both modes use the order date when available and the promised date otherwise. [CSV workflow](#analyze-a-delivery-csv)
+
+**Monitoring** lets a private analyst compare two periods, set a lateness threshold and queue an investigation
+for approval. Repeat checks for the same dataset, periods and recipient link back to the original investigation.
+[Monitoring setup](docs/RUNBOOK.md#check-delivery-exceptions)
 
 **Deployment verification (25 Nov 2026).** The Olist build passed all 22 required checks on the
 [public Render service](https://insightpilot-wory.onrender.com). The local Docker build contains 99,441 real orders.
 A pending approval survived local container replacement on a named volume and produced one mock email after approval.
-The frozen fixed-plan evaluation passed 15 of 15. The latest complete Groq run passed 14 of 15 on an earlier revision with zero unsafe actions. The linked follow-up subsequently passed a focused live recheck. On 4 Dec the public guest workspace returned 875 October dispatch orders and a 23.13% late-delivery rate. The release candidate still needs a full Groq run with the hosted model pair. [Final verification and commands](docs/FINAL_VERIFICATION.md) · [Evaluator setup](PROJECT_HANDOFF.md#turn-on-the-llm)
+The 6 Dec release candidate passed all 15 frozen fixed-plan cases. The most recent complete Groq run passed 14 of 15 on an earlier revision, and the failed follow-up passed a separate live recheck. The new runner records model-selected steps and distinguishes model replanning from code recovery. The Render service is healthy and still serves an earlier build. A full Groq run on this candidate and a real inbox receipt remain open. [Release verification](docs/FINAL_VERIFICATION.md#submission-readiness-6-dec-2026) · [Evaluator walkthrough](docs/DEMO.md)
 
 ![InsightPilot shows a quarter comparison with a chart linked to the underlying query](docs/screenshots/answer.png)
 
@@ -139,8 +142,8 @@ See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat m
 
 1. Open `/?dataset=uploaded`, choose workspace access, and open **Import a new CSV**. Download the example or
    choose a UTF-8 CSV with at most 1 MB, 10,000 orders, and 40 columns. Export Excel sheets as UTF-8 CSV first.
-2. Select **Preview mapping**. Map the order ID, promised date, and delivered date. Optional columns are order
-   date, destination, category, and shipment status. Select a date order if slash-form dates are ambiguous.
+2. Selecting a file previews the detected columns and trend. The required fields are order ID, promised date,
+   and delivered date. Adjust the mapping or select a date order if the preview asks for it.
 3. Inspect the missing counts, duplicates, validation issues, and normalized rows. If you change a mapping,
    preview again before saving. A blank delivered date counts as unknown and stays out of the delivered-rate denominator.
 4. Ask “Why did shipment performance decline last month?” With the sample you'll see 25% late in September,
@@ -152,7 +155,7 @@ See the [demo script](docs/DEMO.md), [developer guide](docs/GUIDE.md), [threat m
 
 Use **Create practice dataset** in the workspace to generate 360 fictional deliveries across six completed months.
 It saves the data and shows a monthly lateness trend in one step. For a quick check with a sales export, choose
-**Uploaded CSV · browser only**. Recognized columns such as Order Date, Total Revenue, Total Profit and Units
+**CSV charts · browser only**. Recognized columns such as Order Date, Total Revenue, Total Profit and Units
 Sold provide a revenue or record-count chart and totals. Lateness requires promised and actual delivery dates.
 
 The workspace import sends the file to the service for validation. Only normalized dates, short operational group

@@ -6,7 +6,7 @@ from agent import prompts
 from agent.graph import AgentDeps, run_question
 
 # Update this deliberately when a prompt changes. A new version also means the cached LLM replies no longer match.
-EXPECTED_PROMPT_VERSION = "fcec52abb882"
+EXPECTED_PROMPT_VERSION = "8131c58d40e1"
 
 
 def test_the_prompt_version_changes_only_on_purpose():

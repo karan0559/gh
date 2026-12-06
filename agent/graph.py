@@ -291,7 +291,10 @@ class AgentNodes:
                     classification = by_rules.model_copy(update={"state": classification.state})
                     note = "No period or change over time was named, so this is answered as a lookup."
         requested_intent = classification.intent
-        share = classification.intent == "report_share" or is_share_request(question)
+        share = is_share_request(question)
+        if classification.intent == "report_share" and not share:
+            classification = by_rules
+            requested_intent = by_rules.intent
         if share:
             # Run the analysis first, then propose sending it. The send itself waits for a human.
             requested_intent = "report_share"
@@ -459,6 +462,8 @@ class AgentNodes:
                 "trace": [_plan_trace("plan", f"LLM unavailable, using fixed plan: {error}", fixed)],
             }
         steps = decision.steps[:MAX_STEPS_PER_TURN]
+        if self.deps.import_profile:
+            steps = import_analysis.resolve_group_filters(steps, import_analysis.group_aliases(calls))
         if self.deps.import_profile and not steps and fixed:
             return {
                 "mode": "fixed_plan",
@@ -467,6 +472,7 @@ class AgentNodes:
                 "trace": [_plan_trace("plan", "The model returned no steps. Using the fixed plan.", fixed)],
             }
         assessment = decision.assessment
+        model_steps = len(steps)
         if intent == "root_cause":
             # The playbook's opening is not left to the model: code adds the comparisons (or, for a gap between states,
             # the state rates and the stage check) that the plan left out.
@@ -483,7 +489,7 @@ class AgentNodes:
         return {
             "pending_steps": _steps_json(steps),
             "usage": _usage_update(tally),
-            "trace": [_plan_trace("plan", assessment, steps)],
+            "trace": [{**_plan_trace("plan", assessment, steps), "model_steps": model_steps}],
         }
 
     def execute(self, state: AgentState) -> dict[str, Any]:
@@ -580,6 +586,7 @@ class AgentNodes:
             )
         steps = [] if decision.done else decision.steps[:MAX_STEPS_PER_TURN]
         if profile := self.deps.import_profile:
+            steps = import_analysis.resolve_group_filters(steps, import_analysis.group_aliases(calls))
             attempted = {_call_key(call.tool, call.args) for call in calls}
             steps = [
                 step
@@ -602,7 +609,9 @@ class AgentNodes:
                     "The model offered no usable next step. Running a governed recovery query before drafting.",
                     {"usage": _usage_update(tally)},
                 )
-        return _continue_or_stop(steps, decision.assessment, {"usage": _usage_update(tally)})
+        update = _continue_or_stop(steps, decision.assessment, {"usage": _usage_update(tally)})
+        update["trace"][0]["model_steps"] = len(steps)
+        return update
 
     def draft(self, state: AgentState) -> dict[str, Any]:
         intent, entities, calls = state["intent"], _entities(state), _calls(state)
@@ -704,6 +713,17 @@ class AgentNodes:
         draft = Draft.model_validate(state["draft"])
         verification = Verification.model_validate(state["verification"])
         calls = _calls(state)
+        if self.deps.import_profile and state["mode"] == "llm" and verification.passed:
+            aliases = import_analysis.group_aliases(calls)
+            draft = draft.model_copy(
+                update={
+                    "summary": import_analysis.display_group_names(draft.summary, aliases),
+                    "findings": [
+                        item.model_copy(update={"claim": import_analysis.display_group_names(item.claim, aliases)})
+                        for item in draft.findings
+                    ],
+                }
+            )
         response = AgentResponse(
             request_id=state["request_id"],
             question=state["question"],
@@ -750,7 +770,7 @@ class AgentNodes:
             args.body = f"Dispatch simulation using fictional orders.\n\n{args.body}"[:20_000]
         policy = self.deps.recipient_policy(args.to)
         if self.deps.store is None:
-            detail = "Approval needs the web app (python -m api). Nothing was sent."
+            detail = "Nothing was sent. Use an approval-enabled analyst workspace to prepare the report."
             action = Action(tool="send_report_email", status="not_available", detail=detail)
             return _with_action(response, action, {"node": "propose_action", "status": "not_available"})
         approval = self.deps.store.create_approval(
@@ -804,7 +824,8 @@ class AgentNodes:
             )
             return _with_action(response, action, {"node": "execute_action", "status": "failed", "error": error.code})
         store.audit("agent", "email_sent", state["request_id"], approval_id, result)
-        detail = f"Sent to {', '.join(result['to'])} (message {result['message_id']})."
+        destination = "Accepted by the email provider for" if result.get("channel") == "inbox" else "Recorded for"
+        detail = f"{destination} {', '.join(result['to'])} (message {result['message_id']})."
         action = Action(tool="send_report_email", status="sent", approval_id=approval_id, detail=detail)
         entry = {
             "node": "execute_action",

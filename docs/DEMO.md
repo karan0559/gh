@@ -2,21 +2,21 @@
 
 ## Incedo evaluator walkthrough
 
-Use the public workspace for the deployed walkthrough. Until the latest `master` is deployed, run it locally to show the report-scope fixes with `python -m api` after preparing Olist, or build its fixture image. Keep a separate browser session for the guest approval demo. [Local setup](../README.md#run-it)
+Use the release candidate locally for Monitoring, automatic upload preview and the report-scope fixes. The public Render site still served an earlier build on 6 Dec. Keep a separate browser session for the guest approval demo. [Local setup](../README.md#run-it) · [Release status](FINAL_VERIFICATION.md#submission-readiness-6-dec-2026)
 
 1. **Introduce the problem.** A delivery manager needs to locate a rise in lateness, check the evidence, and review a report before sending it.
 2. **Show the datasets.** Explain that Bengaluru is the fictional dispatch origin and Pune, Delhi, and Hyderabad are its destinations. Historical Olist uses anonymized marketplace orders.
 3. **Check the dispatch KPI.** In the fictional dispatch workspace, ask **“What was the late-delivery rate in October 2026?”** The answer is **23.13%**, or 195 late orders out of 843 delivered. Download the CSV and check the **Period result** row.
-4. **Import the sample.** Open `/?dataset=uploaded`. If live evaluator access is configured, enter the evaluator key via **Use a workspace key** before importing. Otherwise start as a guest analyst. Download the example, preview the mapped fields, and save the dataset.
-5. **Run the investigation.** If the evaluator key and provider are configured, enable **Use LLM**. Ask **“Why did shipment performance decline last month?”** Show the actual answer mode. With evaluator access unavailable, demonstrate the fixed plan.
+4. **Import the sample.** Open `/?dataset=uploaded`. Sign into the evaluator workspace if you have its key. A guest analyst can do the same walkthrough with the fixed plan. Select the example CSV, check that the trend appears before saving, and save the dataset.
+5. **Run the investigation.** If the evaluator key and provider are configured, enable **Use LLM**. Ask **“Why did shipment performance decline last month?”** Open **Steps** and point out model-selected queries, steps added by code and any fallback reported during this run.
 6. **Read the chart.** The sample rate rises from **25% in September** to **75% in October**. Open the two periods in the chart.
 7. **Trace the evidence.** Open **View source query** and the destination finding. Explain that the results locate the change and that operational causes require separate records.
-8. **Follow up.** Click **Ask a follow-up** and enter **“And by category?”** Point out the retained October period and the grouped evidence.
+8. **Follow up.** Ask **“And by category?”** in the original investigation. Point out the retained period and grouped evidence. For a second question, ask **“Which month had the highest on-time rate, and how many shipments were delivered that month?”** If the agent requests a narrower scope, choose one and continue.
 9. **Explain file handling.** The browser-only view keeps data in the tab. The workspace preview sends the file for validation, saving retains mapped fields, and **Delete dataset** removes the saved records. Existing reports and audit entries remain.
-10. **Create a draft.** In the separate guest session, start as analyst and prepare a dispatch report. Show the pending approval and empty demo outbox.
+10. **Check an exception.** In a private analyst session, open **Monitoring**. Compare September and October dispatch at a 5-point threshold. The increase is **12.88 points**. Leave the recipient blank for a check, or enter an authorized recipient to queue an investigation. In the separate guest session, prepare a dispatch report for the next step.
 11. **Approve and audit.** Switch to guest approver. Review and approve the report. Show one message in the demo outbox and the matching decision in the audit log.
 12. **Show restart behavior.** Explain that the pending-approval test retained both local SQLite databases and delivered one mock message after approval. Free Render can discard that state. [Restart evidence](FINAL_VERIFICATION.md#restart-test)
-13. **Close with the evaluation.** Show the fixed-plan result of 15 of 15, the full Groq retest of 14 of 15, and the passing focused Groq recheck for the linked follow-up. [Final verification](FINAL_VERIFICATION.md)
+13. **Close with the evaluation.** Show the candidate’s fixed-plan and scripted-provider results. The historical full Groq retest scored 14 of 15 and the linked follow-up passed a separate recheck. The candidate’s full live run and optional Resend inbox check are open. [Final verification](FINAL_VERIFICATION.md#submission-readiness-6-dec-2026)
 
 ## Public walkthrough
 

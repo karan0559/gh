@@ -12,7 +12,7 @@ InsightPilot is a delivery analysis and exception-management application built f
 - [Delivery CSV import and practice datasets](https://insightpilot-wory.onrender.com/?dataset=uploaded)
 - [Source repository](https://github.com/karan0559/gh)
 
-On 3 Dec 2026 the served frontend assets matched `b7f9498`. On 4 Dec the live guest workspace also answered “how many sales happened in october” with **875 orders**, demonstrating the behavior added in `d19a806`. Confirm the exact deployed SHA in Render’s deploy history. The readiness check returned HTTP 200. Other verified guest answers include:
+On 6 Dec 2026, Render returned HTTP 200 for readiness and reported the configured Groq model pair. The hosted workspace still reproduced the year-first question and recipient date-scope bugs, and its monitoring asset returned HTTP 404. The fixes and monitoring screen are on the release candidate. Confirm the exact live SHA in Render’s deploy history. Earlier verified guest answers include:
 
 - Dispatch, October 2026: **23.13%** across 843 delivered orders.
 - Dispatch, “…for Bengaluru dispatch in October 2026?”: also **23.13%**.
@@ -23,7 +23,7 @@ Guests use the fixed plan. On 4 Dec the public configuration reported evaluator 
 
 ## Turn on the LLM
 
-In this version, only an evaluator key can request LLM answers. Guests and the analyst and approver keys always use the fixed plan. The Groq key is already configured on Render.
+Only an evaluator key can request LLM answers. Guests and the analyst and approver keys use the fixed plan. Render reported a configured Groq provider on 6 Dec.
 
 1. Generate a key on your computer with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. The command prints 43 characters. Use this key only for the evaluator. Do not reuse an analyst or approver key.
 2. In Render, open **insightpilot-wory → Environment** and add these variables:
@@ -48,13 +48,13 @@ Evaluator workspace limits:
 | --- | --- |
 | Datasets and demo | The public overview links to a guided Bengaluru scenario with 1,749 fictional dispatch orders, a historical comparison across 99,441 anonymized Olist orders, and the analyst workspace. Guests choose a role and can switch roles in their own browser workspace. |
 | Browser-only analysis | Select a CSV to see sales or delivery metrics and a monthly chart. Sales exports can show revenue, profit and units from recognized columns. Delivery lateness requires promised and actual delivery dates. This mode keeps the file in the tab. |
-| Workspace imports | Detects common delivery fields and date conventions, previews mappings, flags missing values and duplicate IDs, and saves normalized records scoped to the workspace. Saved datasets show a lateness trend. **Create practice dataset** generates 360 fictional shipments across six months in one step. |
+| Workspace imports | Selecting a CSV previews mapped fields and a lateness trend automatically. Saving retains normalized records in the workspace. Review ambiguous dates or change column mapping when needed. **Create practice dataset** generates 360 fictional shipments across six months. |
 | Agent workflow | LangGraph interprets business questions, retrieves definitions and guidance, runs governed SQL tools, and verifies the answer against evidence. LLM use requires a configured evaluator key and explicit opt-in. The evaluator gets an isolated workspace and a default cap of 15 analysis requests. Guests and ordinary workspace keys use the fixed playbook. |
 | Investigations | Supports KPI questions, period comparisons, grouped trends, follow-ups, and lateness-change contributions when the fields are present. Users can inspect the workflow, queries, and evidence. Recommendations suggest what an operator should investigate next. |
 | Reports and approvals | Verified runs offer charts, CSV export, and browser print or save as PDF. The approver can approve, reject, or edit recipients while preserving the verified text. Requests, decisions, and delivery outcomes appear in the audit log. |
 | Storage and recovery | SQLite stores normalized data, requests, reports, approval decisions, audit entries, and delivery status. LangGraph saves workflow checkpoints. The local Docker Compose volume retains both databases. A saved decision that has yet to start can resume after a restart. |
-| Monitoring | A private analyst can check two date ranges against a percentage-point threshold. A breach can create one investigation and approval per dataset, date pair, and recipient. The one-shot command supports a manual demo or an operating-system scheduler. |
-| Delivery | Guest reports go to the demo outbox. A configured private workspace can send an approved report to one authorized Resend inbox. Tests cover provider retry and one outbox message under concurrent approvals. A real inbox receipt still needs verification. |
+| Monitoring | A private analyst can use the Monitoring screen or CLI to compare two periods against a percentage-point threshold. A breach with a recipient queues one investigation per dataset, date pair, and recipient. The CLI also works with an operating-system scheduler. |
+| Delivery | Guest reports go to the demo outbox. Private inbox reports retain their channel through approval. SQLite records the start of a delivery and prevents another worker from trying it again. Retries within the attempt use one provider idempotency key. A real inbox receipt still needs verification. |
 | Deployment | FastAPI serves the web app and health endpoints. Docker packages the app and database, GitHub Actions checks the code and container, and Render hosts the public demo. |
 
 ## Latest fixes and verification
@@ -94,11 +94,14 @@ Asking the deployed site “how many sales happened in october” on the dispatc
 
 Checks after the fix: `pytest -q` **830 passed**; ruff and mypy were clean; `eval.final_submission` passed 15 of 15 with the manifest unchanged; `eval.imports` passed 7 of 7; and `eval.run --mode fixed` passed 30 of 30 with 0 unsafe actions.
 
-### Release status
+### Submission readiness (6 Dec)
 
-1. The sales-count fix already answers 875 orders on the public demo. The follow-on report-scope changes, merged into `master` on 5 Dec, fix reports whose recipient address contains a month name and questions such as “In 2026, how many orders did we receive in October?”
-2. Run the full frozen Groq suite on the candidate with the hosted model pair and an authorized free-tier allowance. The last full provider run passed 14 of 15 on an earlier revision using 20B for both tiers. The remaining case subsequently passed a focused recheck. [Verification and commands](docs/FINAL_VERIFICATION.md#manual-steps)
-3. On 5 Dec the owner had the report-scope changes merged into `master` before the full Groq run. After `pytest`, 843 tests passed. The fixed-plan evaluations scored 15 of 15, 7 of 7 and 30 of 30. Deploy the merged revision manually, record the deployed SHA and verify the two new report-scope cases. Real inbox receipt is still an open operator check. [Inbox procedure](docs/RUNBOOK.md#send-approved-reports-to-a-real-inbox)
+1. The candidate adds exception monitoring, automatic upload previews, consistent chart dates across import modes and group comparisons in the report CSV.
+2. The evaluator's trace distinguishes model-selected steps from steps added by code. Uploaded category and destination cells are represented by opaque group references in model prompts. Scripted-provider tests exercised dynamic selection and replanning and verified that the original cell text stays out of model context.
+3. Failed key attempts share a rate limit across API routes. Approvals wait for the persisted checkpoint, and the send tool uses a durable claim per approval. The evaluator can generate an analysis about a report in its isolated workspace without opening an approval.
+4. Run the frozen Groq suite with the hosted model pair and an authorized free-tier allowance. The earlier full provider run passed 14 of 15 using 20B for both tiers, and the remaining case passed a focused recheck. Deploy the candidate after the full live gate and compare Render’s deployed SHA before the smoke test. [Release evidence and steps](docs/FINAL_VERIFICATION.md#submission-readiness-6-dec-2026)
+
+The local candidate passed 851 tests, Ruff lint and format checks, and mypy. [Test commands and results](docs/FINAL_VERIFICATION.md#submission-readiness-6-dec-2026)
 
 ### Repository cleanup (3 Dec)
 
@@ -135,8 +138,8 @@ After the walkthrough, use **Create practice dataset** to show a larger fictiona
 
 - **Real inbox and model validation.** Verify one approved report in a Resend inbox and rerun the live model evaluation with unfamiliar exports and an authorized provider allowance.
 - **Access and durability.** Private roles use shared keys. Individual accounts could enforce separation between specific analysts and approvers. Free Render hosting can discard both SQLite databases on restart, redeploy, or spin-down, including saved imports, pending approvals, and the evaluator quota ledger. A pending approval survived a local application restart with both databases retained. [Render free-tier storage](https://render.com/docs/free#local-files-lost-on-redeploy)
-- **Data integrations.** Imports are static CSV snapshots. A live delivery feed, automatic schedule configuration, or direct Excel import could reduce manual work. The current monitor runs from the CLI or an operating-system scheduler.
-- **Reliability and safety.** An interrupted in-flight send requires checking the provider or outbox before creating another report. Labels from uploaded files can influence private-model analysis. Broader evaluation should measure those cases and verify qualitative findings. [Threat model](docs/THREAT_MODEL.md)
+- **Data integrations.** Imports are static CSV snapshots. Monitoring runs on demand in the workspace or through the CLI. Recurring checks require an operating-system scheduler.
+- **Reliability and safety.** An interrupted in-flight send requires checking the provider or outbox before creating another report. The numeric verifier checks whether figures and dates appear in evidence. Interpretation, causal claims, and the association of figures with groups still need reviewer judgment. [Threat model](docs/THREAT_MODEL.md)
 
 ## Feedback requested
 

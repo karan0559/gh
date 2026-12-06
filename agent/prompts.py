@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from agent import import_analysis
 from agent.entities import Entities, NamedPeriod, without_email_addresses
 from agent.registry import ToolCall, digest_call, tool_catalogue
 from agent.verify import Problem
@@ -67,8 +68,9 @@ def documents_block(calls: Sequence[ToolCall]) -> str:
     return "\n".join(parts) if parts else "none"
 
 
-def results_block(calls: Sequence[ToolCall], include_documents: bool = False) -> str:
-    parts = [digest_call(call) for call in calls if include_documents or call.tool != "lookup_glossary"]
+def results_block(calls: Sequence[ToolCall], include_documents: bool = False, *, uploaded: bool = False) -> str:
+    aliases = import_analysis.group_aliases(calls) if uploaded else None
+    parts = [digest_call(call, aliases) for call in calls if include_documents or call.tool != "lookup_glossary"]
     return "\n".join(parts) if parts else "none yet"
 
 
@@ -97,7 +99,7 @@ def reflect_user(
     return (
         f"{interpret_user(question)}\nFACTS: {facts_block(intent, entities)}\n"
         f"Documents:\n{documents_block(calls)}\n"
-        f"Results so far:\n{results_block(calls)}\n"
+        f"Results so far:\n{results_block(calls, uploaded=entities.upload_dimensions is not None)}\n"
         f"Budget: {turns_left} more turns and {calls_left} more tool calls.\n"
         "Reflect: is the question answered, did a step fail, is more evidence needed? In assessment, say what the "
         f"results show and what is still unchecked, naming specific {groups} from the results. "
@@ -113,14 +115,18 @@ def draft_user(
     calls: Sequence[ToolCall],
     problems: Sequence[Problem] = (),
 ) -> str:
+    uploaded = entities.upload_dimensions is not None
     text = (
         f"{interpret_user(question)}\nFACTS: {facts_block(intent, entities)}\n"
         f"Assumptions to state: {entities.assumptions}\n"
-        f"Results:\n{results_block(calls, include_documents=True)}"
+        f"Results:\n{results_block(calls, include_documents=True, uploaded=uploaded)}"
     )
     if problems:
         listed = "; ".join(
-            f"{problem.location}: {problem.kind} '{problem.text}' is not in its evidence" for problem in problems
+            f"{problem.location}: {problem.kind}"
+            if uploaded
+            else f"{problem.location}: {problem.kind} '{problem.text}' is not in its evidence"
+            for problem in problems
         )
         text += f"\nYour previous draft failed verification: {listed}. Remove or correct those items."
     return text

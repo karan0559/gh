@@ -5,7 +5,9 @@ const csvInsights = (() => {
     orderId: ["order id", "order number", "shipment id", "tracking number", "order reference"],
     promised: ["promised date", "promised delivery date", "estimated delivery date", "delivery due", "eta"],
     delivered: ["delivered date", "delivered at", "actual delivery date", "delivery date", "received date"],
+    orderDate: ["order date", "purchase date", "created at", "order created", "purchase timestamp"],
     destination: ["destination", "destination city", "destination region", "region", "city", "state", "market"],
+    status: ["status", "order status", "shipment status", "delivery status"],
   };
   const salesHeaders = {
     orderDate: ["order date", "purchase date", "sale date", "sales date", "transaction date", "date"],
@@ -40,7 +42,10 @@ const csvInsights = (() => {
       monthFirst ||= second > 12 && first <= 12;
       ambiguous ||= first <= 12 && second <= 12 && first !== second;
     }
-    if (choice === "auto" && ambiguous && dayFirst === monthFirst) {
+    if (choice === "auto" && dayFirst && monthFirst) {
+      throw new Error("The file mixes day-first and month-first dates. Convert the dates to YYYY-MM-DD and try again.");
+    }
+    if (choice === "auto" && ambiguous && !dayFirst && !monthFirst) {
       throw new Error("Choose the date order for this CSV, then analyze it again.");
     }
     return (value) => {

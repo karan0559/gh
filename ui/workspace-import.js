@@ -63,6 +63,7 @@
   function resetPreview() {
     latest = null;
     $("import-preview").hidden = true;
+    datasetOverview.drawDeliveries($("import-preview-trend"), [], "");
     clear($("import-mapping"));
     clear($("import-quality"));
     save.disabled = true;
@@ -91,9 +92,11 @@
     }
     $("adjust-import").open = Boolean(preview.issues.length);
     $("detected-import").textContent = preview.issues.length
-      ? "Review the detected fields and any validation issues before saving. For sales charts, choose Uploaded CSV · browser only."
-      : "Columns detected automatically. Review the preview and save to see trends and use the delivery agent.";
+      ? "Review the fields and validation issues before saving. For sales charts, choose CSV charts · browser only."
+      : "Review the detected columns, then save to use the delivery agent.";
     const profile = preview.profile;
+    datasetOverview.drawDeliveries($("import-preview-trend"), preview.issues.length ? [] : profile?.monthly || [],
+      profile?.cohort.replaceAll("_", " "));
     if (profile) {
       quality.append(el("p", { text: `${count(profile.orders)} usable orders · ${count(profile.delivered)} delivered · ${count(profile.late)} late.` }));
       quality.append(dataTable("Normalized preview", [
@@ -113,6 +116,7 @@
   function invalidate() {
     latest = null;
     save.disabled = true;
+    datasetOverview.drawDeliveries($("import-preview-trend"), [], "");
     status.textContent = "Preview the mapping again to validate your changes.";
   }
 
@@ -148,15 +152,19 @@
     $("import-date-order").value = "auto";
     status.textContent = "";
     $("import-name").value = (input.files[0]?.name || "").replace(/\.csv$/i, "").slice(0, 80);
+    if (input.files.length) previewImport();
   });
   $("import-date-order").addEventListener("change", () => { if (!$("import-preview").hidden) invalidate(); });
-  previewButton.addEventListener("click", () => operation(async () => {
-    latest = null;
-    status.textContent = "Checking the file and its columns…";
-    latest = await api("/v1/datasets/preview", { method: "POST", body: await payload() });
-    displayPreview(latest);
-    status.textContent = "Preview ready.";
-  }));
+  function previewImport() {
+    return operation(async () => {
+      latest = null;
+      status.textContent = "Checking the file and its columns…";
+      latest = await api("/v1/datasets/preview", { method: "POST", body: await payload() });
+      displayPreview(latest);
+      status.textContent = latest.issues.length ? "Review the issues before saving." : "Preview ready.";
+    });
+  }
+  previewButton.addEventListener("click", previewImport);
   save.addEventListener("click", () => operation(async () => {
     const dataset = await api("/v1/datasets", { method: "POST", body: await payload() });
     resetPreview();

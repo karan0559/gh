@@ -7,6 +7,7 @@ browser. It also runs axe-core on the answer and the approvals screens and fails
 
 from __future__ import annotations
 
+import re
 import socket
 import threading
 import time
@@ -91,8 +92,8 @@ def test_workspace_csv_import_follow_up_chart_and_export(page, base_url):
     page.goto(base_url + "/?dataset=uploaded")
     page.wait_for_function("document.getElementById('new-import').open")
     page.locator("#agent-csv").set_input_files(Path("ui/import-example.csv").resolve())
-    page.get_by_role("button", name="Preview mapping").click()
     page.locator("#import-preview").wait_for()
+    assert page.locator("#import-preview-trend").is_visible()
     assert not page.locator("#adjust-import").evaluate("node => node.open")
     assert page.get_by_label("Order ID", exact=False).input_value() == "Tracking Number"
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
@@ -125,6 +126,24 @@ def test_workspace_csv_import_follow_up_chart_and_export(page, base_url):
         page.get_by_role("button", name="Download report CSV").click()
     with kpi_export.value.path().open(encoding="utf-8-sig", newline="") as report:
         assert any(row[:2] == ["Period result", "Oct 2026: 75.00%"] for row in reader(report))
+
+
+def test_monitoring_compares_dispatch_periods_and_queues_one_report(page, base_url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/?dataset=dispatch")
+    page.get_by_role("button", name="Monitoring").click()
+    page.get_by_role("button", name="Check periods").click()
+    page.get_by_text("Threshold reached", exact=True).wait_for()
+    assert "23.13%" in page.locator("#monitor-result").inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    page.get_by_label("Report recipient").fill("ops@marketplace.example")
+    page.get_by_role("button", name="Check periods").click()
+    page.get_by_text("Investigation queued", exact=True).wait_for()
+    page.get_by_role("button", name="Check periods").click()
+    page.get_by_text("Investigation already queued", exact=True).wait_for()
+    assert axe_violations(page) == []
+    page.get_by_role("button", name="Open investigation").click()
+    page.get_by_text("Waiting for approval", exact=False).first.wait_for()
 
 
 def test_overview_opens_the_workspace_and_supports_mobile_navigation(page, base_url):
@@ -231,7 +250,7 @@ def test_delivery_csv_runs_in_browser_without_sign_in(page, base_url):
     file.set_input_files({"name": "own-orders.csv", "mimeType": "text/csv", "buffer": csv.encode("utf-8")})
     page.get_by_role("button", name="Analyze CSV").click()
     page.locator("#upload-result").wait_for()
-    assert page.locator("#upload-metrics dd").all_text_contents() == ["4", "3", "1", "33.3%"]
+    assert page.locator("#upload-metrics dd").all_text_contents() == ["4", "3", "1", "33.33%"]
     assert page.get_by_role("rowheader", name='Delhi "North"').is_visible()
     assert page.get_by_role("rowheader", name="Pune, West").is_visible()
     assert "1 order has a blank delivery date" in page.locator("#upload-coverage").inner_text()
@@ -261,6 +280,22 @@ def test_delivery_csv_runs_in_browser_without_sign_in(page, base_url):
 
 
 @pytest.mark.parametrize("base_url", [False], indirect=True)
+def test_delivery_chart_groups_by_order_date_when_present(page, base_url):
+    page.goto(base_url + "/?dataset=upload")
+    csv = (
+        "Tracking Number,Order Date,Delivery Due,Actual Delivery Date\n"
+        "A,2026-09-30,2026-10-03,2026-10-02\n"
+        "B,2026-10-01,2026-10-02,2026-10-03\n"
+    )
+    page.locator("#delivery-file").set_input_files(
+        {"name": "cross-month.csv", "mimeType": "text/csv", "buffer": csv.encode()}
+    )
+    trend = page.locator("#upload-trend")
+    trend.get_by_text("View monthly values").click()
+    assert trend.get_by_role("row", name=re.compile(r"Sept? 2026 0%")).is_visible()
+    assert trend.get_by_role("row", name="Oct 2026 100%").is_visible()
+
+
 def test_sales_csv_automatically_charts_available_metrics_in_browser(page, base_url):
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto(base_url + "/?dataset=upload")

@@ -17,6 +17,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -331,6 +332,8 @@ def create_app(
     else:
         provider_text = describe_provider(provider) if provider else "No LLM configured."
     provider_label = f"{provider.name} · {provider.model_for('main').split('/')[-1]}" if provider else "No LLM"
+    commit = os.environ.get("RENDER_GIT_COMMIT", "")
+    revision = commit if re.fullmatch(r"[0-9a-f]{40}", commit) else None
 
     store = AppStore(settings.app_db)
     interrupted = store.mark_unfinished_as_interrupted()
@@ -402,7 +405,7 @@ def create_app(
         if inbox:
             approval = store.get_approval(approval_id)
             job = store.get_request(approval.request_id) if approval else None
-            if job and job["demo_id"] is None and approval and inbox.permits((approval.final_args or {}).get("to", [])):
+            if approval and job and job["demo_id"] is None and inbox.requires_inbox(approval.proposed_args["to"]):
                 with app.state.inbox_client_factory() as client:
                     return send_report_email(store, approval_id, client, "", inbox_breaker, inbox=inbox).model_dump()
         with app.state.http_client_factory() as client:
@@ -434,12 +437,13 @@ def create_app(
         guest: bool,
         upload: dict[str, Any] | None = None,
         previous_question: str | None = None,
+        evaluator: bool = False,
     ) -> AgentDeps:
         profile = ImportProfile.model_validate_json(upload["profile_json"]) if upload else None
         return AgentDeps(
             database,
             chosen,
-            store,
+            None if evaluator else store,
             send_email,
             role,
             data_window=profile.window if profile else DISPATCH_WINDOW if dataset == "dispatch" else HISTORICAL_WINDOW,
@@ -503,6 +507,7 @@ def create_app(
         dataset: WorkspaceDataset,
         guest: bool,
         previous_question: str | None = None,
+        evaluator: bool = False,
     ) -> None:
         with queue_lock:
             if request_id in llm_queue:
@@ -515,7 +520,7 @@ def create_app(
                 with dataset_database(dataset, upload) as database:
                     record = stream_question(
                         question,
-                        deps(database, dataset, chosen, role, guest, upload, previous_question),
+                        deps(database, dataset, chosen, role, guest, upload, previous_question, evaluator),
                         request_id,
                         lambda trace: on_step(request_id, trace),
                         saver,
@@ -555,7 +560,13 @@ def create_app(
         elif access := visitor(request):
             limiter.check("demo:requests", settings.rate_limit_per_minute)
             return access
+        if x_api_key is not None:
+            limit_invalid_key(request)
         raise HTTPException(401, "Join the demo or enter a workspace API key.")
+
+    def limit_invalid_key(request: Request) -> None:
+        peer = request.client.host if request.client else "unknown"
+        limiter.check(f"auth:invalid:{peer}", 12)
 
     def is_evaluator(key: str) -> bool:
         return bool(evaluator_key and secrets.compare_digest(evaluator_key.encode(), key.encode()))
@@ -636,14 +647,17 @@ def create_app(
             "demo_keys": DEMO_KEYS if settings.demo_keys else None,
             "public_demo": settings.public_demo,
             "demo_role": access.role if access else None,
+            "revision": revision,
         }
 
     @router.post("/login")
-    def login(body: LoginRequest) -> dict[str, str | bool]:
+    def login(body: LoginRequest, request: Request, response: Response) -> dict[str, str | bool]:
+        response.headers["Cache-Control"] = "no-store"
         if is_evaluator(body.key):
             return {"role": "analyst", "evaluator": True}
         role = roles_by_key.get(body.key)
         if role is None:
+            limit_invalid_key(request)
             raise HTTPException(401, "Unknown key.")
         return {"role": role}
 
@@ -828,11 +842,19 @@ def create_app(
                 with queue_lock:
                     llm_queue.append(request_id)
                 executor.submit(
-                    run_new, request_id, question, chosen, access.role, body.dataset, scoped, previous_question
+                    run_new, request_id, question, chosen, access.role, body.dataset, scoped, previous_question, True
                 )
             else:
                 fast_executor.submit(
-                    run_new, request_id, question, None, access.role, body.dataset, scoped, previous_question
+                    run_new,
+                    request_id,
+                    question,
+                    None,
+                    access.role,
+                    body.dataset,
+                    scoped,
+                    previous_question,
+                    access.evaluator,
                 )
         except Exception:
             if demo_job:
@@ -967,8 +989,15 @@ def create_app(
             detail: dict[str, Any] = {"reason": body.reason, "edited": edited is not None}
             args = None if body.action == "reject" else edited or approval.proposed_args
             if args:
-                policy = inbox.policy if inbox and access.demo_id is None else policy_problems
+                real_delivery = (
+                    inbox
+                    if inbox and access.demo_id is None and inbox.requires_inbox(approval.proposed_args["to"])
+                    else None
+                )
+                policy = real_delivery.inbox_policy if real_delivery else policy_problems
                 detail["policy"] = policy(args["to"])
+                if inbox and access.demo_id is None and detail["policy"]:
+                    raise HTTPException(422, detail["policy"][0])
             try:
                 decided = store.decide(approval_id, body.action, access.role, edited, body.reason, resume_detail=detail)
             except DecisionError as error:

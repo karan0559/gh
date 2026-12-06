@@ -41,6 +41,7 @@
         </a>
         <div class="nav-views">
           <button type="button" class="nav-link" data-view="ask" aria-current="page"><span class="nav-icon nav-icon-analysis" aria-hidden="true"></span>Analysis</button>
+          <button type="button" class="nav-link" data-view="monitor"><span class="nav-icon nav-icon-monitor" aria-hidden="true"></span>Monitoring</button>
           <button type="button" class="nav-link" data-view="approvals"><span class="nav-icon nav-icon-approvals" aria-hidden="true"></span>Approvals <span id="pending-count" class="count" hidden>0</span></button>
           <button type="button" class="nav-link" data-view="audit"><span class="nav-icon nav-icon-audit" aria-hidden="true"></span>Audit log</button>
         </div>
@@ -64,8 +65,8 @@
           <select id="dataset-select" class="input dataset-select">
             <option value="dispatch">Fictional dispatch simulation</option>
             <option value="historical">Historical Olist orders</option>
-            <option value="upload">Uploaded CSV · browser only</option>
-            <option value="uploaded">Uploaded delivery CSV · agent analysis</option>
+            <option value="upload">CSV charts · browser only</option>
+            <option value="uploaded">Delivery CSV · workspace</option>
           </select>
           <p class="dataset-name" id="dataset-name">Bengaluru dispatch simulation</p>
           <dl class="dataset-meta" id="dataset-window">
@@ -89,13 +90,13 @@
               <details id="new-import" class="upload-format">
                 <summary>Import a new CSV</summary>
                 <div class="view import-form">
-                  <p class="hint">Preview sends the file to the workspace for validation. Saving stores the mapped delivery fields. Use <strong>Uploaded CSV · browser only</strong> to keep your data in this tab.</p>
+                  <p class="hint">Preview sends the file for validation. Saving stores the mapped delivery fields. Choose <strong>CSV charts · browser only</strong> to keep your data in this tab.</p>
                   <p class="hint">Required columns are an order ID, a promised delivery date, and an actual delivery date. Leave individual actual dates blank for open shipments.</p>
-                  <div class="field"><label class="label" for="agent-csv">CSV for agent analysis</label><input id="agent-csv" class="input upload-file" type="file" accept=".csv,text/csv"></div>
-                  <div class="field"><label class="label" for="import-name">Dataset name</label><input id="import-name" class="input" maxlength="80" placeholder="October deliveries"></div>
+                  <div class="field"><label class="label" for="agent-csv">CSV for agent analysis</label><input id="agent-csv" class="input upload-file" type="file" accept=".csv,text/csv" aria-describedby="agent-csv-limit"><p id="agent-csv-limit" class="hint">UTF-8 CSV, up to 1 MB and 10,000 orders.</p></div>
                   <div class="upload-actions"><button id="preview-import" class="btn" type="button">Preview mapping</button><a class="upload-link" href="/static/import-example.csv" download>Download example CSV</a></div>
                   <div id="import-preview" class="view" hidden>
                     <p id="detected-import" class="hint"></p>
+                    <figure id="import-preview-trend" class="dataset-trend" hidden></figure>
                     <details id="adjust-import" class="upload-format">
                       <summary>Review or change detected columns</summary>
                       <p class="hint">The agent needs Order ID and both delivery date columns. Individual delivery dates can be blank.</p>
@@ -103,6 +104,7 @@
                       <div id="import-mapping" class="mapping-grid"></div>
                     </details>
                     <div id="import-quality" class="view"></div>
+                    <div class="field"><label class="label" for="import-name">Dataset name</label><input id="import-name" class="input" maxlength="80"></div>
                     <button id="save-import" class="btn btn-primary" type="button" disabled>Save dataset</button>
                   </div>
                 </div>
@@ -235,6 +237,51 @@
         </section>
       </div>
 
+      <section id="view-monitor" class="view" hidden aria-labelledby="monitor-title">
+        <div class="workspace-head">
+          <h1 id="monitor-title" tabindex="-1">Exception monitoring</h1>
+          <p class="intro">Compare two periods and flag a rise in the late-delivery rate.</p>
+        </div>
+        <div id="monitor-access" class="ask">
+          <p>Monitoring uses a private analyst key. You can still investigate delivery changes in the public demo.</p>
+          <button id="monitor-key" type="button" class="btn">Use an analyst key</button>
+        </div>
+        <form id="monitor-form" class="ask" hidden>
+          <div class="field">
+            <label class="label" for="monitor-dataset">Dataset</label>
+            <select class="input" id="monitor-dataset" required></select>
+            <p class="hint" id="monitor-window"></p>
+          </div>
+          <div class="monitor-grid">
+            <fieldset>
+              <legend>Earlier period</legend>
+              <div class="field"><label for="monitor-earlier-start">Start date</label><input class="input" type="date" id="monitor-earlier-start" required></div>
+              <div class="field"><label for="monitor-earlier-end">End date</label><input class="input" type="date" id="monitor-earlier-end" required></div>
+            </fieldset>
+            <fieldset>
+              <legend>Later period</legend>
+              <div class="field"><label for="monitor-later-start">Start date</label><input class="input" type="date" id="monitor-later-start" required></div>
+              <div class="field"><label for="monitor-later-end">End date</label><input class="input" type="date" id="monitor-later-end" required></div>
+            </fieldset>
+          </div>
+          <div class="monitor-grid">
+            <div class="field">
+              <label class="label" for="monitor-threshold">Alert threshold (percentage points)</label>
+              <input class="input" type="number" id="monitor-threshold" min="0.01" max="100" step="0.01" value="5" required>
+            </div>
+            <div class="field">
+              <label class="label" for="monitor-recipient">Report recipient (optional)</label>
+              <input class="input" type="email" id="monitor-recipient" maxlength="200" aria-describedby="monitor-recipient-hint">
+              <p class="hint" id="monitor-recipient-hint">A breach with a recipient queues an investigation for approval.</p>
+            </div>
+          </div>
+          <div class="upload-actions"><button id="monitor-check" type="submit" class="btn btn-primary">Check periods</button></div>
+        </form>
+        <p id="monitor-status" class="muted" role="status"></p>
+        <p id="monitor-error" class="field-error" role="alert" hidden></p>
+        <div id="monitor-result" class="view" hidden></div>
+      </section>
+
       <section id="view-approvals" class="view" hidden aria-labelledby="approvals-title">
         <div class="workspace-head">
           <h1 id="approvals-title">Approvals</h1>
@@ -299,5 +346,6 @@
   <script src="/static/dataset-overview.js" defer></script>
   <script src="/static/delivery-upload.js" defer></script>
   <script src="/static/workspace-import.js" defer></script>
+  <script src="/static/monitor.js" defer></script>
 </body>
 </html>

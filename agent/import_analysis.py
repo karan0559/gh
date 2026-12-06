@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from agent.entities import Entities, NamedPeriod, without_email_addresses
+from agent.guardrails import injection_reason, personal_data_in
+from agent.registry import MAX_DIGEST_CONTRIBUTIONS, MAX_DIGEST_ROWS, ToolCall
 from agent.schemas import PlannedStep
 from data.imports import ImportProfile
 
@@ -30,6 +32,57 @@ MAY_AS_MONTH = re.compile(
 )
 # Columns that exist only in imported CSV datasets, never in the Olist or dispatch tables.
 IMPORT_ONLY_FIELDS = frozenset({"destination", "category"})
+GROUP_ALIAS = re.compile(r"\b(?:Destination|Category) \[[A-Z]{2}\]")
+
+
+def group_aliases(calls: Sequence[ToolCall]) -> dict[str, dict[str, str]]:
+    """Give the model stable references to uploaded groups without giving it the raw cells."""
+    aliases: dict[str, dict[str, str]] = {"destination": {}, "category": {}}
+
+    def add(field: str, value: object) -> None:
+        labels = aliases[field]
+        if isinstance(value, str) and value not in labels:
+            first, second = divmod(len(labels), 26)
+            labels[value] = f"{field.title()} [{chr(65 + first)}{chr(65 + second)}]"
+
+    for call in calls:
+        if not call.ok or not call.result:
+            continue
+        group = call.result.get("group_by") or call.result.get("dimension")
+        if group in aliases:
+            rows = call.result.get("rows", [])[:MAX_DIGEST_ROWS]
+            contributions = call.result.get("contributions", [])[: MAX_DIGEST_CONTRIBUTIONS + 1]
+            for row in (*rows, *contributions):
+                add(group, row["group"])
+        for field, value in call.result.get("filters", {}).items():
+            if field in aliases:
+                add(field, value)
+    return aliases
+
+
+def resolve_group_filters(steps: list[PlannedStep], aliases: dict[str, dict[str, str]]) -> list[PlannedStep]:
+    originals = {field: {alias: value for value, alias in labels.items()} for field, labels in aliases.items()}
+    resolved = []
+    for step in steps:
+        filters = step.args.get("filters")
+        if isinstance(filters, dict):
+            filters = {
+                field: originals.get(field, {}).get(value, value) if isinstance(value, str) else value
+                for field, value in filters.items()
+            }
+            step = step.model_copy(update={"args": {**step.args, "filters": filters}})
+        resolved.append(step)
+    return resolved
+
+
+def display_group_names(text: str, aliases: dict[str, dict[str, str]]) -> str:
+    labels = {
+        alias: value
+        for group in aliases.values()
+        for value, alias in group.items()
+        if not injection_reason(value) and not personal_data_in(value)
+    }
+    return GROUP_ALIAS.sub(lambda match: labels.get(match[0], match[0]), text)
 
 
 def _month(year: int, month: int) -> NamedPeriod:

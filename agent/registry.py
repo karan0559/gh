@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -412,13 +412,26 @@ _DIGESTERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 }
 
 
-def digest_call(call: ToolCall) -> str:
+def digest_call(call: ToolCall, aliases: Mapping[str, dict[str, str]] | None = None) -> str:
     """A compact view of one call. Results keep their evidence ID, and failures keep their typed error."""
     if not call.ok or call.result is None:
         return json.dumps(
-            {"tool": call.tool, "args": call.args, "error": call.error_code, "message": call.error_message},
+            {
+                "tool": call.tool,
+                "args": call.args if aliases is None else {},
+                "error": call.error_code,
+                "message": call.error_message if aliases is None else None,
+            },
             ensure_ascii=False,
             default=str,
         )
     body = {"evidence_id": call.evidence_id, "tool": call.tool, **_DIGESTERS[call.tool](call.result)}
+    if aliases is not None:
+        dimension = call.result.get("group_by") or call.result.get("dimension")
+        if isinstance(dimension, str) and dimension in aliases:
+            for row in body["rows"]:
+                row[0] = aliases[dimension].get(row[0], "Unlabelled group")
+        for field, value in body.get("filters", {}).items():
+            if field in aliases:
+                body["filters"][field] = aliases[field].get(value, "Unlabelled group")
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"))

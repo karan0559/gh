@@ -94,8 +94,14 @@ class InboxDelivery(BaseModel):
     def permits(self, recipients: list[str]) -> bool:
         return recipients == [self.recipient]
 
+    def requires_inbox(self, proposed: list[str]) -> bool:
+        return self.permits(proposed) or bool(policy_problems(proposed))
+
+    def inbox_policy(self, recipients: list[str]) -> list[str]:
+        return [] if self.permits(recipients) else ["The recipient must match the configured inbox."]
+
     def policy(self, recipients: list[str]) -> list[str]:
-        return [] if self.permits(recipients) else policy_problems(recipients)
+        return self.inbox_policy(recipients) if self.requires_inbox(recipients) else []
 
 
 class CircuitBreaker:
@@ -210,6 +216,14 @@ def send_report_email(
     problems = [] if inbox else policy_problems(args.to)
     if problems:
         raise PolicyViolationError(problems[0])
+    breaker.before_call()
+    if not store.claim_send(approval_id):
+        latest = store.get_approval(approval_id)
+        if latest and latest.execution and latest.execution.get("message_id"):
+            return EmailResult(**{**latest.execution, "duplicate": True})
+        raise ToolError(
+            "A delivery attempt already started. Check the mail provider before sending again.", "send_already_started"
+        )
     if inbox:
         body_html = escape(args.body).replace("\n", "<br>\n")
         html = (

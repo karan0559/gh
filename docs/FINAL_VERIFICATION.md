@@ -2,6 +2,27 @@
 
 The local annotated tag `pre-final` identifies `a01539907319d4ea8c3e98fcb30ac54dfe86f545`. On 3 Dec the public frontend assets matched `b7f9498` after the verification branch was merged into `master`. On 4 Dec, a guest request also demonstrated the later October sales-count fix. The exact current deployment SHA requires confirmation in Render. The latest full Groq result is 14 of 15 from an earlier revision. The next full run should use the candidate containing the report-scope fixes. [Project handoff](../PROJECT_HANDOFF.md)
 
+## Submission readiness (6 Dec 2026)
+
+**Local candidate.** Fixed-plan evaluation passed 15/15, the import evaluation passed 7/7, and Olist passed 30/30 in fixed mode and 29/30 with injected faults. The frozen manifest is unchanged. Scripted providers exercised tool selection, a revised plan after an error, and upload label isolation. No Groq credential was available in the process, so the candidate has zero live provider calls. [Evaluation commands and scores](../eval/results/submission-readiness.md)
+
+| Command | Observed output |
+| --- | --- |
+| `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short` | `851 passed, 15 warnings in 305.39s (0:05:05)`. The warnings were Starlette test-client timeout deprecations. |
+| `.venv\Scripts\python.exe -m ruff check .` | `All checks passed!` |
+| `.venv\Scripts\python.exe -m ruff format --check .` | `141 files already formatted` |
+| `.venv\Scripts\python.exe -m mypy agent tools api enterprise_mock data eval scripts` | `Success: no issues found in 59 source files` |
+
+**Approval and access.** A local evaluator request finished with an answer, an empty approval queue and an empty outbox. A private approver querying the evaluator request received HTTP 404. The agent and API queue regression command `.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider --tb=short tests/test_api_queue.py tests/test_agent_graph.py` returned `68 passed, 1 warning in 18.68s` after the evaluator guidance update.
+
+**Browser and workflow.** `.venv\Scripts\python.exe -B -m runs.final-verification.verify_surfaces` matched raw lateness in chat, charts, evidence, CSV exports and approval drafts. October dispatch was **195/843 = 23.13%**. The upload example was **1/4 = 25%** in September and **3/4 = 75%** in October. Chromium captured the Monitoring and import screens at 1440 px and 390 px with page widths matching both viewports. Monitoring reported **10.25% → 23.13%** at a 5-point threshold. The local Docker engine was unavailable when queried, so this pass used the existing local SQLite databases and application server.
+
+**Render.** Public HTTPS checks returned `GET /ready 200`, `ready: true`, and `GET /v1/config 200` with `main=openai/gpt-oss-120b` and `fast=openai/gpt-oss-20b`. The public guest fixed plan returned “No data for 2026” for the year-first October order count. A report addressed to `september.ops@marketplace.example` included September as well as October. The new monitoring asset returned `404`. The candidate is awaiting the live suite and deployment. Confirm the exact deployed revision in Render or in the candidate’s `/v1/config` once deployed. [Live readiness](https://insightpilot-wory.onrender.com/ready) · [Render deploy history](https://render.com/docs/deploys)
+
+**Release and rollback.** Run the [capped Groq evaluation below](#manual-steps). Record the current Render release SHA before deploying the passing candidate. After the deploy, confirm the new SHA and repeat both October scope questions, the upload, and the hosted monitoring check with a private analyst key. Verify a single provider delivery event and inbox receipt if Resend is configured. If a smoke check fails, roll back to the recorded release from the Render dashboard and check `/ready` again. Render Free can discard SQLite state, so a rollback can restore code with empty workspace data. [Render rollback](https://render.com/docs/rollbacks) · [Free storage](https://render.com/docs/free#local-files-lost-on-redeploy)
+
+**Remaining limits.** The assignment walkthrough covers the full fixed-plan workflow and the candidate exercises the model path locally via a scripted provider. Full live-model behavior still needs evidence from this commit, including the deliberate tool failure. The verifier checks figures and dates against cited results. It cannot establish a causal explanation or guarantee that a model assigned a real number to the correct group. Private roles use workspace keys shared by role, and Monitoring is an on-demand check unless the CLI runs from a scheduler.
+
 ## Baseline and Render
 
 | Command or read-only check | Observed output |

@@ -157,7 +157,7 @@ def normalize_date(value: str, order: DateOrder) -> date:
     return date(year, second, first) if day_first else date(year, first, second)
 
 
-def _infer_date_order(rows: list[tuple[int, list[str]]], positions: dict[UploadField, int]) -> DateOrder:
+def _infer_date_order(rows: list[tuple[int, list[str]]], positions: dict[UploadField, int]) -> DateOrder | None:
     date_positions = [index for field, index in positions.items() if field.endswith("_date")]
     conventions: set[DateOrder] = set()
     for _, row in rows:
@@ -168,7 +168,9 @@ def _infer_date_order(rows: list[tuple[int, list[str]]], positions: dict[UploadF
                     conventions.add("day_first")
                 if second > 12 >= first:
                     conventions.add("month_first")
-    return next(iter(conventions)) if len(conventions) == 1 else "auto"
+    if len(conventions) > 1:
+        return None
+    return next(iter(conventions), "auto")
 
 
 def _column_quality(columns: list[str], rows: list[tuple[int, list[str]]]) -> dict[str, dict[str, int | str]]:
@@ -200,9 +202,12 @@ def _normal_row(values: dict[UploadField, str], order: DateOrder) -> ImportedOrd
     cohort = dates.get("order_date") or promised
     if dates.get("order_date") and (promised < cohort or (delivered and delivered < cohort)):
         raise ValueError("Promised and delivered dates must be on or after the order date.")
-    cancelled = values.get("status", "").casefold() in {"cancelled", "canceled", "unavailable"}
+    status = values.get("status", "").casefold()
+    cancelled = status in {"cancelled", "canceled", "unavailable"}
     if cancelled and delivered:
         raise ValueError("A cancelled order cannot have a delivery date.")
+    if status == "delivered" and not delivered:
+        raise ValueError("An order marked delivered needs an actual delivery date.")
     for dimension in ("destination", "category"):
         value = values.get(cast(UploadField, dimension), "")
         if len(value) > 80 or "@" in value or any(ord(character) < 32 for character in value):
@@ -228,6 +233,10 @@ def inspect_import(source: ImportInput) -> tuple[ImportPreview, list[ImportedOrd
     positions = {field: columns.index(column) for field, column in mapping.items() if column is not None}
     if not missing:
         order = _infer_date_order(rows, positions) if source.date_order == "auto" else source.date_order
+        if order is None:
+            issues.append(
+                "The file mixes day-first and month-first dates. Convert them to YYYY-MM-DD and upload again."
+            )
         for line, row in rows:
             try:
                 if len(row) != len(columns):
@@ -240,7 +249,7 @@ def inspect_import(source: ImportInput) -> tuple[ImportPreview, list[ImportedOrd
                     duplicates += 1
                     raise ValueError("Duplicate order ID. Keep one row per order.")
                 seen.add(order_id)
-                normalized.append(_normal_row(values, order))
+                normalized.append(_normal_row(values, order or "auto"))
             except ValueError as error:
                 invalid += 1
                 if len(issues) < 8:

@@ -632,7 +632,9 @@ function fallbackReason(run) {
 
 function renderRun(run) {
   const response = run.response;
-  $("follow-up").hidden = !run.request_id || !["answered", "needs_clarification"].includes(response.status);
+  const followsCurrentData = activeDataset === run.dataset &&
+    (run.dataset !== "uploaded" || importedDataset?.dataset_id === run.dataset_id);
+  $("follow-up").hidden = !run.request_id || !followsCurrentData || !["answered", "needs_clarification"].includes(response.status);
   $("answer").hidden = false;
   $("tabs").hidden = false;
   renderMeta(response, run);
@@ -739,6 +741,9 @@ function downloadReport(run) {
     if (call.tool === "compare_periods") {
       rows.push(["Period result", `${periodLabel(period_a)}: ${valueText(total.value_a, unit)}`, call.evidence_id],
         ["Period result", `${periodLabel(period_b)}: ${valueText(total.value_b, unit)}`, call.evidence_id]);
+      for (const group of groups) {
+        rows.push(["Group comparison", `${group.group} · ${periodLabel(period_a)}: ${valueText(group.value_a, unit)} · ${periodLabel(period_b)}: ${valueText(group.value_b, unit)}`, call.evidence_id]);
+      }
     } else if (call.tool === "compute_metric") {
       // A metric result carries its overall figure in `value`; only comparisons have a `total` row.
       rows.push(["Period result", `${periodLabel(period)}: ${valueText(call.result.value, unit)}`, call.evidence_id]);
@@ -1034,7 +1039,7 @@ function renderFindings(response, run) {
 }
 
 function stepFromEntry(entry, usedLlm) {
-  const fellBack = entry.template || /^(Fixed plan|LLM unavailable)/.test(entry.assessment || entry.note || "");
+  const fellBack = entry.template || /^(Fixed plan|LLM unavailable|The model offered no usable next step)/.test(entry.assessment || entry.note || "");
   const who = usedLlm && LLM_NODES.has(entry.node) && !fellBack ? "LLM" : "Code";
   const failed = (entry.node === "execute" && entry.ok === false) || (entry.node === "verify" && entry.passed === false);
   const retried = entry.node === "execute" && entry.attempts > 1 && entry.ok;
@@ -1048,7 +1053,10 @@ function stepFromEntry(entry, usedLlm) {
     const call = current.tool_calls.find((item) => item.evidence_id === entry.evidence_id);
     if (call) children.push(el("div", { className: "step-who", text: evidenceLabel(call) }));
   }
-  children.push(el("div", { className: "step-who", text: `By ${who}` }));
+  const planning = entry.model_steps === undefined ? `By ${who}`
+    : `${entry.model_steps} model-selected ${entry.model_steps === 1 ? "step" : "steps"}` +
+      (entry.steps.length > entry.model_steps ? ` · ${entry.steps.length - entry.model_steps} added by code` : "");
+  children.push(el("div", { className: "step-who", text: planning }));
   return stepItem(state, d.title, d.text, d.meta, children);
 }
 
@@ -1153,15 +1161,22 @@ function setTab(name, focus = false) {
 }
 
 function addHistory(question, response, run) {
+  const previous = history.findIndex((item) => item.run.request_id === run.request_id);
+  if (previous !== -1) history.splice(previous, 1);
   history.unshift({ question, status: statusText(response), run });
+  if (history.length > 12) history.pop();
   for (const id of ["history", "history-mobile"]) {
     const list = clear($(id));
     for (const item of history.slice(0, 12)) {
       list.append(el("li", {}, el("button", {
         type: "button",
         onClick: () => {
-          if (activeDataset === "upload") setDataset(item.run.dataset || "dispatch");
-          showView("ask"); current = item.run; $("welcome").hidden = true; $("run").hidden = false;
+          if (item.run.dataset !== "uploaded" || importedDataset?.dataset_id === item.run.dataset_id) {
+            setDataset(item.run.dataset || "dispatch");
+          } else if (activeDataset === "upload" || (activeDataset === "uploaded" && !importedDataset)) {
+            setDataset("dispatch");
+          }
+          showView("ask"); current = item.run; currentJob = item.run.request_id; $("welcome").hidden = true; $("run").hidden = false;
           $("run-question").textContent = item.question; $("progress").hidden = true; $("error").hidden = true; renderRun(item.run);
         },
       }, [document.createTextNode(item.question), el("span", { className: "recent-status", text: item.status })])));
@@ -1176,6 +1191,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (["upload", "uploaded"].includes(params.get("dataset"))) setDataset(params.get("dataset"));
   $("dataset-select").addEventListener("change", ({ target }) => {
     setDataset(target.value);
+    $("run").hidden = true;
+    $("welcome").hidden = false;
     if (["historical", "dispatch"].includes(activeDataset)) store("insightpilot-dataset", activeDataset);
   });
   $("follow-up").addEventListener("click", () => {
@@ -1217,7 +1234,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!auth.signedIn || activeDataset === "upload") return;
     if (params.get("llm") === "0") $("use-llm").checked = false;
     if (params.get("role") && auth.keys) setRole(params.get("role"));
-    if (["approvals", "audit"].includes(params.get("view"))) showView(params.get("view"));
+    if (["monitor", "approvals", "audit"].includes(params.get("view"))) showView(params.get("view"));
     const question = params.get("q");
     const requestId = params.get("id");
     if (requestId) openRun(requestId);
@@ -1247,6 +1264,10 @@ async function login(key) {
   const response = await fetch("/v1/login", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
   });
+  if (response.status === 429) {
+    const seconds = Number(response.headers.get("Retry-After")) || 60;
+    throw new ApiError(`Too many attempts. Try again in ${seconds} seconds.`, 429);
+  }
   if (!response.ok) return null;
   const access = await response.json();
   auth.evaluator = access.evaluator === true;
@@ -1309,7 +1330,6 @@ function askForKey(message = "Enter your InsightPilot analyst, approver, or eval
   $("key-input").value = "";
   dialog.returnValue = "";
   return new Promise((resolve) => {
-    let attempts = 0;
     const done = (role) => dialog.close(role || "");
     dialog.onclose = () => {
       $("key-form").onsubmit = null;
@@ -1321,7 +1341,14 @@ function askForKey(message = "Enter your InsightPilot analyst, approver, or eval
       event.preventDefault();
       const key = $("key-input").value.trim();
       if (!key) return;
-      const role = await login(key).catch(() => null);
+      let role;
+      try {
+        role = await login(key);
+      } catch (error) {
+        $("key-error").textContent = error instanceof ApiError ? error.message : "The server did not respond.";
+        $("key-error").hidden = false;
+        return;
+      }
       if (role) {
         try { sessionStorage.setItem("insightpilot-key", key); } catch (_) { /* blocked */ }
         reaskedForKey = false;
@@ -1329,11 +1356,8 @@ function askForKey(message = "Enter your InsightPilot analyst, approver, or eval
         done(role);
         return;
       }
-      attempts += 1;
       $("key-error").hidden = false;
-      $("key-error").textContent = attempts >= 3
-        ? "That key was not recognised three times. Check it with whoever runs the service, then reload the page."
-        : "That key was not recognised. Check it and try again.";
+      $("key-error").textContent = "That key was not recognised. Check it and try again.";
       $("key-input").select();
     };
     if (!dialog.open) dialog.showModal();
@@ -1402,7 +1426,7 @@ function approvalState(approval) {
   if (approval.status === "rejected") return ["rejected", "Rejected", "danger"];
   if (approval.execution?.channel === "inbox") return ["sent", "Accepted by email provider", "success"];
   if (approval.execution && approval.execution.message_id) return ["sent", approval.edited ? "Approved with edits, sent" : "Approved, sent", "success"];
-  // No execution record yet: either the agent is still resuming to send it, or the send failed (the audit log says).
+  if (approval.send_started_at) return ["sending", "Delivery attempt started", "warning"];
   return ["approved", "Approved, not sent yet", "warning"];
 }
 
@@ -1416,6 +1440,7 @@ function approvalCard(approval, options = {}) {
       : `Review the report before releasing it to ${to}.`,
     sent: approval.execution?.channel === "inbox" ? `The provider accepted the email to ${to}.` : `The demo outbox recorded the email to ${to}.`,
     rejected: "Nothing was sent. The agent stopped this action.",
+    sending: "If no receipt arrives, check the outbox or email provider before submitting another report.",
     approved: `The approval is recorded. The email to ${to} is sent when the agent resumes, usually within seconds. If this does not change, the audit log has the reason.`,
   }[state];
   const card = el("article", { className: "approval", attrs: { "data-status": state, "aria-label": `Email approval ${approval.approval_id}` } }, [
@@ -1519,17 +1544,19 @@ async function refreshPendingCount() {
 }
 
 function showView(name) {
-  $("workspace-section").textContent = { ask: "Analysis", approvals: "Approvals", audit: "Audit log" }[name];
+  $("workspace-section").textContent = { ask: "Analysis", monitor: "Monitoring", approvals: "Approvals", audit: "Audit log" }[name];
   for (const link of document.querySelectorAll(".nav-link")) {
     if (link.dataset.view === name) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   $("view-ask").hidden = name !== "ask";
+  $("view-monitor").hidden = name !== "monitor";
   $("view-approvals").hidden = name !== "approvals";
   $("view-audit").hidden = name !== "audit";
   syncAnalysisControls();
   if (name === "approvals") loadApprovals();
   if (name === "audit") loadAudit();
+  if (name === "monitor") document.dispatchEvent(new Event("monitor-view"));
 }
 
 async function loadApprovals() {
@@ -1629,8 +1656,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   for (const link of document.querySelectorAll(".nav-link")) {
     link.addEventListener("click", async () => {
-      if (link.dataset.view !== "ask" && !auth.signedIn && !await offerAccess()) return;
+      if (["approvals", "audit"].includes(link.dataset.view) && !auth.signedIn && !await offerAccess()) return;
       showView(link.dataset.view);
+      if (link.dataset.view === "monitor") $("monitor-title").focus();
     });
   }
   setInterval(refreshPendingCount, 15000);

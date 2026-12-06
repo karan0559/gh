@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     proposed_args_json TEXT NOT NULL, final_args_json TEXT, args_hash TEXT NOT NULL, policy_json TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')), edited INTEGER NOT NULL DEFAULT 0,
     requested_by TEXT NOT NULL, decided_by TEXT, reason TEXT, created_at TEXT NOT NULL, decided_at TEXT,
-    executed_at TEXT, execution_json TEXT, approved_args_hash TEXT
+    executed_at TEXT, execution_json TEXT, approved_args_hash TEXT, send_started_at TEXT
 );
 CREATE TABLE IF NOT EXISTS audit (
     audit_id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL,
@@ -87,6 +87,7 @@ class Approval(BaseModel):
     executed_at: str | None
     execution: dict[str, Any] | None
     approved_args_hash: str | None = None
+    send_started_at: str | None = None
 
 
 class DecisionError(Exception):
@@ -126,6 +127,8 @@ class AppStore:
             approval_columns = {row["name"] for row in connection.execute("PRAGMA table_info(approvals)")}
             if "approved_args_hash" not in approval_columns:
                 connection.execute("ALTER TABLE approvals ADD COLUMN approved_args_hash TEXT")
+            if "send_started_at" not in approval_columns:
+                connection.execute("ALTER TABLE approvals ADD COLUMN send_started_at TEXT")
             audit_columns = {row["name"] for row in connection.execute("PRAGMA table_info(audit)")}
             if "demo_id" not in audit_columns:
                 connection.execute("ALTER TABLE audit ADD COLUMN demo_id TEXT")
@@ -340,7 +343,9 @@ class AppStore:
         with self._connect() as connection:
             cursor = connection.execute(
                 "UPDATE approvals SET status = ?, final_args_json = ?, edited = ?, decided_by = ?, reason = ?, "
-                "decided_at = ?, approved_args_hash = ? WHERE approval_id = ? AND status = 'pending'",
+                "decided_at = ?, approved_args_hash = ? WHERE approval_id = ? AND status = 'pending' "
+                "AND (? OR EXISTS (SELECT 1 FROM requests WHERE request_id = approvals.request_id "
+                "AND status = 'awaiting_approval'))",
                 (
                     status,
                     json.dumps(final) if final is not None else None,
@@ -350,9 +355,14 @@ class AppStore:
                     now(),
                     args_hash(final) if final is not None else None,
                     approval_id,
+                    resume_detail is None,
                 ),
             )
             if cursor.rowcount != 1:
+                if connection.execute(
+                    "SELECT 1 FROM approvals WHERE approval_id = ? AND status = 'pending'", (approval_id,)
+                ).fetchone():
+                    raise DecisionError("The investigation is still saving. Try again shortly.")
                 raise DecisionError("This approval was already decided.")
             if resume_detail is not None:
                 connection.execute(
@@ -393,6 +403,17 @@ class AppStore:
                     "UPDATE requests SET status = 'running', updated_at = ? "
                     "WHERE request_id = ? AND status = 'queued_resume'",
                     (now(), request_id),
+                ).rowcount
+                == 1
+            )
+
+    def claim_send(self, approval_id: str) -> bool:
+        with self._connect() as connection:
+            return (
+                connection.execute(
+                    "UPDATE approvals SET send_started_at = ? WHERE approval_id = ? AND status = 'approved' "
+                    "AND send_started_at IS NULL AND executed_at IS NULL",
+                    (now(), approval_id),
                 ).rowcount
                 == 1
             )
@@ -525,4 +546,5 @@ def _approval(row: sqlite3.Row) -> Approval:
         executed_at=row["executed_at"],
         execution=json.loads(row["execution_json"]) if row["execution_json"] else None,
         approved_args_hash=row["approved_args_hash"],
+        send_started_at=row["send_started_at"],
     )

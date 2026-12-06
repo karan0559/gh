@@ -4,6 +4,8 @@ mutation tests that prove the verifier always catches a wrong number."""
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import httpx
 import pytest
@@ -24,6 +26,7 @@ from tools.email import (
     ServiceUnavailableError,
     send_report_email,
 )
+from tools.errors import ToolError
 
 ARGS = {"to": ["cfo@marketplace.example"], "subject": "Q3", "body": "Late deliveries rose 4.19 points."}
 
@@ -77,6 +80,40 @@ def test_an_approved_send_goes_out_once_however_often_it_is_called(store, mail):
     assert (first.duplicate, second.duplicate) == (False, True)
     assert first.message_id == second.message_id
     assert len(store.list_emails()) == 1
+
+
+def test_one_send_claim_even_while_a_different_worker_waits_for_the_receipt(store):
+    approval_id = approved(store)
+    started, proceed = Event(), Event()
+
+    def provider(request):
+        assert request.headers["Idempotency-Key"] == approval_id
+        started.set()
+        assert proceed.wait(5)
+        return httpx.Response(200, json={"message_id": "m-one"})
+
+    with httpx.Client(transport=httpx.MockTransport(provider), base_url="http://mail.test") as client:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(send, store, approval_id, client)
+            try:
+                assert started.wait(5)
+                with pytest.raises(ToolError) as conflict:
+                    send(AppStore(store.path), approval_id, client)
+                assert conflict.value.code == "send_already_started"
+            finally:
+                proceed.set()
+            assert pending.result().message_id == "m-one"
+        assert send(AppStore(store.path), approval_id, client).duplicate
+
+
+def test_a_decision_cannot_advance_before_the_checkpoint_is_visible(store):
+    store.create_request("r-1", "Late report", "fixed_plan", "analyst")
+    approval = store.create_approval("r-1", "send_report_email", ARGS, [], "analyst")
+    with pytest.raises(DecisionError, match="still saving"):
+        store.decide(approval.approval_id, "approve", "approver", resume_detail={})
+    store.update_request("r-1", status="awaiting_approval")
+    store.decide(approval.approval_id, "approve", "approver", resume_detail={})
+    assert store.claim_resume("r-1")
 
 
 def test_the_mail_service_itself_deduplicates_by_idempotency_key(store, mail):
@@ -135,6 +172,17 @@ def test_persistent_failure_raises_a_retryable_typed_error(store):
     with pytest.raises(ServiceUnavailableError) as caught:
         send(store, approved(store), client)
     assert caught.value.retryable and len(calls) == 3
+
+
+def test_unknown_send_outcome_stays_claimed_after_restart(store):
+    client, calls = flaky_transport(failures=99)
+    approval_id = approved(store)
+    with pytest.raises(ServiceUnavailableError):
+        send(store, approval_id, client)
+    with pytest.raises(ToolError) as conflict:
+        send(AppStore(store.path), approval_id, client)
+    assert conflict.value.code == "send_already_started"
+    assert len(calls) == 3
 
 
 def test_the_circuit_opens_after_five_failures_and_stops_calling(store):

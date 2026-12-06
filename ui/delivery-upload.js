@@ -13,7 +13,7 @@
   const status = get("upload-status");
   const error = get("upload-error");
   const integer = new Intl.NumberFormat("en");
-  const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
+  const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 2 });
   const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
   function csvRecords(text) {
@@ -80,31 +80,42 @@
     return { type: "delivery", totals: analyzeOrders(records, columns, dateOrder) };
   }
 
-  function analyzeOrders(records, { orderId, promised: due, delivered: actual, destination: destinationColumn }, dateOrder) {
-    const readDate = csvInsights.dateReader(records.flatMap((row) => [row[due], row[actual]]), dateOrder);
+  function analyzeOrders(records, { orderId, promised: due, delivered: actual, orderDate, destination: destinationColumn, status: statusColumn }, dateOrder) {
+    const readDate = csvInsights.dateReader(records.flatMap((row) => [row[due], row[actual], row[orderDate]]), dateOrder);
     const ids = new Set();
     const groups = new Map();
     const months = new Map();
-    const totals = { orders: records.length, delivered: 0, late: 0, first: "", last: "", groups, months };
+    const cohort = orderDate >= 0 ? "order date" : "promised date";
+    const totals = { orders: records.length, delivered: 0, late: 0, first: "", last: "", groups, months, cohort };
 
     for (const [index, record] of records.entries()) {
       const label = `CSV record ${index + 2}`;
       const order = record[orderId];
       const promised = readDate(record[due]);
       const delivered = readDate(record[actual]);
+      const analysisDate = orderDate >= 0 ? readDate(record[orderDate]) : promised;
       if (!order) throw new Error(`${label} needs an order ID.`);
       if (ids.has(order)) throw new Error(`${label} repeats an order ID. Include one row per order.`);
       ids.add(order);
       if (!promised) throw new Error(`${label} needs a valid promised date.`);
       if (record[actual] && !delivered) throw new Error(`${label} needs a valid delivery date or a blank cell.`);
+      if (!analysisDate) throw new Error(`${label} needs a valid order date.`);
+      if (analysisDate > promised || (delivered && orderDate >= 0 && analysisDate > delivered)) {
+        throw new Error(`${label} has a promised or actual delivery before the order date.`);
+      }
+      const orderStatus = record[statusColumn]?.toLowerCase();
+      if (orderStatus === "delivered" && !delivered) throw new Error(`${label} is marked delivered and needs an actual delivery date.`);
+      if (delivered && ["cancelled", "canceled", "unavailable"].includes(orderStatus)) {
+        throw new Error(`${label} is cancelled and cannot have a delivery date.`);
+      }
 
-      if (!totals.first || promised < totals.first) totals.first = promised;
-      if (promised > totals.last) totals.last = promised;
+      if (!totals.first || analysisDate < totals.first) totals.first = analysisDate;
+      if (analysisDate > totals.last) totals.last = analysisDate;
       const recordedDelivery = delivered !== "";
       const late = recordedDelivery && delivered > promised;
       totals.delivered += Number(recordedDelivery);
       totals.late += Number(late);
-      const month = promised.slice(0, 7);
+      const month = analysisDate.slice(0, 7);
       if (!months.has(month)) months.set(month, { month, delivered: 0, late: 0 });
       months.get(month).delivered += Number(recordedDelivery);
       months.get(month).late += Number(late);
@@ -153,7 +164,7 @@
       ["Late deliveries", integer.format(totals.late)],
       ["Late rate", formatRate(totals.late, totals.delivered)],
     ]);
-    get("upload-result-source").textContent = `${source} · Promised dates ${dateRange(totals.first, totals.last)}`;
+    get("upload-result-source").textContent = `${source} · By ${totals.cohort} · ${dateRange(totals.first, totals.last)}`;
     const missing = totals.orders - totals.delivered;
     get("upload-coverage").textContent = missing === 0
       ? "All orders have a delivery date."
@@ -174,7 +185,7 @@
       ? "Sorted by delivered order count."
       : `Showing ${shown.length} of ${integer.format(groups.length)} destinations by delivered order count.`;
     get("upload-rate-method").hidden = false;
-    datasetOverview.drawDeliveries(get("upload-trend"), [...totals.months.values()].sort((a, b) => a.month.localeCompare(b.month)), "promised date");
+    datasetOverview.drawDeliveries(get("upload-trend"), [...totals.months.values()].sort((a, b) => a.month.localeCompare(b.month)), totals.cohort);
   }
 
   function showSales(totals, source) {

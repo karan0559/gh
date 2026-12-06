@@ -252,6 +252,9 @@ def test_private_inbox_delivery_requires_approval_and_retries_with_one_key(tmp_p
     draft = client.get("/v1/approvals", headers=APPROVER).json()[0]["proposed_args"]
     altered = {"action": "edit", "args": {**draft, "body": "Unverified replacement text."}}
     assert decide(client, action["approval_id"], altered).status_code == 422
+    wrong_inbox = {"action": "edit", "args": {**draft, "to": ["ops-leads@marketplace.example"]}}
+    assert decide(client, action["approval_id"], wrong_inbox).status_code == 422
+    assert client.get("/v1/approvals", headers=APPROVER).json()[0]["status"] == "pending"
     assert decide(client, action["approval_id"], {"action": "approve"}).status_code == 200
     finished = wait_for(client, job["request_id"], ("done", "error"))
     assert finished["result"]["response"]["actions"][0]["status"] == "sent"
