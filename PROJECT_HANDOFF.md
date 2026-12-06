@@ -4,28 +4,33 @@ InsightPilot is a delivery analysis and exception-management application built f
 
 ## Try the project
 
-- [Public overview](https://insightpilot-wory.onrender.com/overview)
+- [Submission URL and public overview](https://insightpilot-wory.onrender.com/overview)
+- [Live analyst and approver workspace](https://insightpilot-wory.onrender.com/)
 - [Bengaluru dispatch investigation](https://insightpilot-wory.onrender.com/scenario)
-- [Analyst and approver workspace](https://insightpilot-wory.onrender.com/)
 - [Historical Olist comparison](https://insightpilot-wory.onrender.com/try)
 - [Browser-only sales and delivery charts](https://insightpilot-wory.onrender.com/?dataset=upload)
 - [Delivery CSV import and practice datasets](https://insightpilot-wory.onrender.com/?dataset=uploaded)
 - [Source repository](https://github.com/karan0559/gh)
 
-On 6 Dec 2026, Render returned HTTP 200 for readiness and reported the configured Groq model pair. The hosted workspace still reproduced the year-first question and recipient date-scope bugs, and its monitoring asset returned HTTP 404. The fixes and monitoring screen are on the release candidate. Confirm the exact live SHA in Render’s deploy history. Earlier verified guest answers include:
+Use the overview when the submission form accepts one link. From there, select **Open workspace → Start as analyst**, then ask **“What was the late-delivery rate in October 2026?”** Guest access uses the fixed plan and opens a browser-specific demo workspace.
 
-- Dispatch, October 2026: **23.13%** across 843 delivered orders.
-- Dispatch, “…for Bengaluru dispatch in October 2026?”: also **23.13%**.
-- Dispatch, “…to Bengaluru…”: a request to choose Pune, Delhi or Hyderabad.
-- Olist, Q1 2018: **12.88%** across 20,627 delivered orders.
+On 7 Dec 2026 the overview, workspace, scenario, and readiness endpoint all returned HTTP 200. The deployed workspace HTML and scripts matched `master` at `cbf8afe`. The public guest checks confirmed:
 
-Guests use the fixed plan. On 4 Dec the public configuration reported evaluator LLM availability. [Evaluator setup](#turn-on-the-llm) · [Release checks and rollback](docs/FINAL_VERIFICATION.md)
+- October 2026 dispatch lateness was **23.13%** across **843 delivered orders**.
+- “In 2026, how many orders did we receive in October?” returned **875 orders**.
+- An October report addressed to `september.ops@marketplace.example` kept the original recipient and used the October rate only. The report waited for approval.
+
+Earlier guest checks returned the same rate for “Bengaluru dispatch,” asked the reviewer to choose Pune, Delhi, or Hyderabad when they asked about deliveries **to** Bengaluru, and returned **12.88%** across **20,627 delivered orders** for Olist in Q1 2018.
+
+The Monitoring screen and automatic workspace CSV previews are in candidate commit `236840f`. The candidate still needs the full live Groq evaluation and deployment. [Review branch](https://github.com/karan0559/gh/tree/verification/submission-readiness) · [Release checks and rollback](docs/FINAL_VERIFICATION.md)
 
 ## Turn on the LLM
 
-Only an evaluator key can request LLM answers. Guests and the analyst and approver keys use the fixed plan. Render reported a configured Groq provider on 6 Dec.
+The project owner shares a dedicated InsightPilot evaluator key with the reviewer privately. In the workspace, the reviewer selects **Use a workspace key**, enters the evaluator key, and turns on **Use LLM**. Guests and regular analyst and approver keys use the fixed plan. The Groq API credential stays in the Render service environment. On 7 Dec the public configuration reported evaluator availability and the configured Groq model pair.
 
-1. Generate a key on your computer with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. The command prints 43 characters. Use this key only for the evaluator. Do not reuse an analyst or approver key.
+If you need to create or rotate the evaluator key:
+
+1. Generate a dedicated evaluator key with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. The command prints 43 characters. Keep a distinct key for each workspace role.
 2. In Render, open **insightpilot-wory → Environment** and add these variables:
    - `INSIGHTPILOT_EVALUATOR_ENABLED=true`.
    - `INSIGHTPILOT_EVALUATOR_KEY=<the key>`.
@@ -42,19 +47,19 @@ Evaluator workspace limits:
 - Free Render storage can reset the request count when the service restarts or spins down.
 - Groq’s free tier limits tokens per minute and per day. A root-cause question uses about 16K tokens and can take a minute or more.
 
-## What works
+## Project capabilities
 
 | Capability | Implementation and verification |
 | --- | --- |
 | Datasets and demo | The public overview links to a guided Bengaluru scenario with 1,749 fictional dispatch orders, a historical comparison across 99,441 anonymized Olist orders, and the analyst workspace. Guests choose a role and can switch roles in their own browser workspace. |
 | Browser-only analysis | Select a CSV to see sales or delivery metrics and a monthly chart. Sales exports can show revenue, profit and units from recognized columns. Delivery lateness requires promised and actual delivery dates. This mode keeps the file in the tab. |
-| Workspace imports | Selecting a CSV previews mapped fields and a lateness trend automatically. Saving retains normalized records in the workspace. Review ambiguous dates or change column mapping when needed. **Create practice dataset** generates 360 fictional shipments across six months. |
+| Workspace imports | Use **Preview mapping** on the public site and save the normalized records in the workspace. The review branch previews mapped fields and the lateness trend when you select a file. **Create practice dataset** generates 360 fictional shipments across six months. |
 | Agent workflow | LangGraph interprets business questions, retrieves definitions and guidance, runs governed SQL tools, and verifies the answer against evidence. LLM use requires a configured evaluator key and explicit opt-in. The evaluator gets an isolated workspace and a default cap of 15 analysis requests. Guests and ordinary workspace keys use the fixed playbook. |
 | Investigations | Supports KPI questions, period comparisons, grouped trends, follow-ups, and lateness-change contributions when the fields are present. Users can inspect the workflow, queries, and evidence. Recommendations suggest what an operator should investigate next. |
 | Reports and approvals | Verified runs offer charts, CSV export, and browser print or save as PDF. The approver can approve, reject, or edit recipients while preserving the verified text. Requests, decisions, and delivery outcomes appear in the audit log. |
 | Storage and recovery | SQLite stores normalized data, requests, reports, approval decisions, audit entries, and delivery status. LangGraph saves workflow checkpoints. The local Docker Compose volume retains both databases. A saved decision that has yet to start can resume after a restart. |
-| Monitoring | A private analyst can use the Monitoring screen or CLI to compare two periods against a percentage-point threshold. A breach with a recipient queues one investigation per dataset, date pair, and recipient. The CLI also works with an operating-system scheduler. |
-| Delivery | Guest reports go to the demo outbox. Private inbox reports retain their channel through approval. SQLite records the start of a delivery and prevents another worker from trying it again. Retries within the attempt use one provider idempotency key. A real inbox receipt still needs verification. |
+| Monitoring | A private analyst can compare two periods against a percentage-point threshold using the CLI. The review branch adds the Monitoring screen. A breach with a recipient queues one investigation per dataset, date pair, and recipient. The CLI also works with an operating-system scheduler. |
+| Delivery | Guest reports go to the demo outbox. The review branch keeps private inbox reports on their original delivery channel and uses a SQLite send claim before delivery. Retries use the same provider idempotency key. A real inbox receipt still needs verification. |
 | Deployment | FastAPI serves the web app and health endpoints. Docker packages the app and database, GitHub Actions checks the code and container, and Render hosts the public demo. |
 
 ## Latest fixes and verification
@@ -69,7 +74,7 @@ Evaluator workspace limits:
 A whole-project review of `verification/final-submission` found and fixed these:
 
 - **Dispatch questions about the whole operation.** “What was the late-delivery rate for Bengaluru dispatch in October 2026?” asked which destination to analyze. Bengaluru is the origin of every simulated parcel, and entity extraction read it as the state KA, which had no deliveries. On the dispatch dataset KA is now dropped, with a stated assumption, so the answer covers every destination: **23.13%**, matching the raw 195/843. “Deliveries from Bengaluru to Pune” now filters on Pune (MH) alone. “Shipments to Bengaluru” still asks for a real destination. Three API tests cover these cases.
-- **Evaluator approvals.** An evaluator’s email request creates an approval that no approver can see, because the evaluator workspace is isolated. The approval card now says that nothing is sent, instead of “Review the report before releasing it”.
+- **Evaluator approvals.** At the time, an evaluator’s email request created an approval visible only inside the evaluator workspace. The approval card explained that the report would stay pending. The 6 Dec candidate stops before creating the approval.
 - **Verification evidence in Git.** `runs/` was ignored, so the scripts and summaries cited in `docs/FINAL_VERIFICATION.md` were missing from the repository. The four scripts in `runs/final-verification/` and their small summary files are now tracked. The traces, about 13 MB, stay local. The scripts were formatted with ruff only, with no logic changes.
 - **Markup.** Fixed one mis-indented line in `ui/index.html`.
 
@@ -101,11 +106,13 @@ Checks after the fix: `pytest -q` **830 passed**; ruff and mypy were clean; `eva
 3. Failed key attempts share a rate limit across API routes. Approvals wait for the persisted checkpoint, and the send tool uses a durable claim per approval. The evaluator can generate an analysis about a report in its isolated workspace without opening an approval.
 4. Run the frozen Groq suite with the hosted model pair and an authorized free-tier allowance. The earlier full provider run passed 14 of 15 using 20B for both tiers, and the remaining case passed a focused recheck. Deploy the candidate after the full live gate and compare Render’s deployed SHA before the smoke test. [Release evidence and steps](docs/FINAL_VERIFICATION.md#submission-readiness-6-dec-2026)
 
-The local candidate passed 851 tests, Ruff lint and format checks, and mypy. [Test commands and results](docs/FINAL_VERIFICATION.md#submission-readiness-6-dec-2026)
+The local candidate passed 851 tests, Ruff lint and format checks, and mypy. All six GitHub CI jobs passed. [Test commands and results](docs/FINAL_VERIFICATION.md#submission-readiness-6-dec-2026) · [CI run](https://github.com/karan0559/gh/actions/runs/47666815936)
 
-### Repository cleanup (3 Dec)
+### Repository cleanup
 
-Removed files that nothing in the code, tests, CI, Docker build or current docs used. Git history keeps the tracked ones.
+On 7 Dec, 24 historical redesign screenshots were removed from the current checkout. The original captures are available in the redesign commit, and the README still shows the workspace and evidence. [Historical screenshots](https://github.com/karan0559/gh/tree/36ff05ab3630e0c4da26b993674085535c416fcf/docs/screenshots/redesign)
+
+The 3 Dec cleanup removed files unused by the code, tests, CI, Docker build and current docs. Git history preserves the tracked files.
 
 | Removed | Why |
 | --- | --- |
@@ -138,7 +145,7 @@ After the walkthrough, use **Create practice dataset** to show a larger fictiona
 
 - **Real inbox and model validation.** Verify one approved report in a Resend inbox and rerun the live model evaluation with unfamiliar exports and an authorized provider allowance.
 - **Access and durability.** Private roles use shared keys. Individual accounts could enforce separation between specific analysts and approvers. Free Render hosting can discard both SQLite databases on restart, redeploy, or spin-down, including saved imports, pending approvals, and the evaluator quota ledger. A pending approval survived a local application restart with both databases retained. [Render free-tier storage](https://render.com/docs/free#local-files-lost-on-redeploy)
-- **Data integrations.** Imports are static CSV snapshots. Monitoring runs on demand in the workspace or through the CLI. Recurring checks require an operating-system scheduler.
+- **Data integrations.** Imports are static CSV snapshots. The CLI runs monitoring on demand or through an operating-system scheduler. The review branch adds an on-demand check in the workspace.
 - **Reliability and safety.** An interrupted in-flight send requires checking the provider or outbox before creating another report. The numeric verifier checks whether figures and dates appear in evidence. Interpretation, causal claims, and the association of figures with groups still need reviewer judgment. [Threat model](docs/THREAT_MODEL.md)
 
 ## Feedback requested

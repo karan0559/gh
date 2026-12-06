@@ -129,7 +129,7 @@ the APIs, agent, tools, verifier and approval logic are untouched.
 - Approval asks for confirmation and shows who decided and when.
 - Every error state has a message and a way to retry.
 
-Screenshots: `docs/screenshots/redesign/`.
+The original redesign commit preserves the screenshots. [24 Nov captures](https://github.com/karan0559/gh/tree/36ff05ab3630e0c4da26b993674085535c416fcf/docs/screenshots/redesign)
 
 ---
 

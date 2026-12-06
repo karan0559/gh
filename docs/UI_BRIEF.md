@@ -1,10 +1,10 @@
 # UI brief: InsightPilot frontend redesign
 
 The current workspace uses a dedicated analysis rail, a dataset panel, and a period chart linked to its source query.
-The screenshots below this note document the earlier 24 Nov redesign. [Current workspace](screenshots/workspace.png) ·
+The original redesign commit preserves the 24 Nov screenshots. [Current workspace](screenshots/workspace.png) ·
 [Current result](screenshots/answer.png)
 
-*Written 24 Nov 2026, after the Phase 0 audit. Before and after screenshots are in `docs/screenshots/redesign/`. Scope: frontend only (`ui/`). The APIs, agent, tools, verifier and approval logic are not changed.*
+*Written 24 Nov 2026 after the Phase 0 audit. The redesign covered the workspace frontend in `ui/`.* [Before and after screenshots](https://github.com/karan0559/gh/tree/36ff05ab3630e0c4da26b993674085535c416fcf/docs/screenshots/redesign)
 
 ## Users and the primary task
 

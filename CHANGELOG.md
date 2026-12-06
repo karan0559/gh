@@ -26,7 +26,7 @@ All notable changes. Dates are 2026.
 CSV imports with mapping and validation; the Bengaluru dispatch scenario; guest workspaces with signed browser sessions; the landing, scenario and try pages; threshold monitoring; CSV and PDF export; and optional delivery to one approved Resend inbox. Details and test evidence are in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) and [docs/ENHANCEMENT_AUDIT.md](docs/ENHANCEMENT_AUDIT.md).
 
 ### Changed (24 Nov): the web page redesigned as an operations tool, frontend only
-The APIs, agent, tools, verifier and approval logic are unchanged. The design, its states and the measured results are in [UI_BRIEF.md](docs/UI_BRIEF.md); before and after screenshots are in `docs/screenshots/redesign/`.
+The APIs, agent, tools, verifier and approval logic are unchanged. The design brief records the interface states and measurements. The original commit holds the before and after screenshots. [UI brief](docs/UI_BRIEF.md) · [Redesign screenshots](https://github.com/karan0559/gh/tree/36ff05ab3630e0c4da26b993674085535c416fcf/docs/screenshots/redesign)
 - **Look:** one neutral grey scale, one blue accent, status colours used only for status. Design tokens are defined once in `ui/app.css`. Dense tables with tabular numbers and units in the headers.
 - **Evidence:** opens under the claim it supports, with a plain-language label, the result table, the SQL and its parameter values. This replaces the side drawer.
 - **Progress:** a step list where each step reads Waiting, Running, Done, Failed or Retried, with each query as a sub-row.
