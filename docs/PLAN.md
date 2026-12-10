@@ -2,7 +2,7 @@
 
 **Status: approved by Karan on 5 Nov 2026. M2 to M7 are done. The M6 baseline ran on 11 Nov, and `v1.0.0` was deployed to Render the same day. Left: the backup video and Incedo's answers to section 8. See `docs/PROJECT_OVERVIEW.md`.**
 
-This plan replaces the roadmap in `CLAUDE.md` section 8. Findings behind it are in `docs/AUDIT.md`.
+This plan replaced section 8 of the development brief. The audit records the findings behind it. [Historical development brief](https://github.com/karan0559/gh/blob/a01539907319d4ea8c3e98fcb30ac54dfe86f545/CLAUDE.md) · [Audit](AUDIT.md)
 
 **Labels:** CONFIRMED (stated by Incedo, as quoted by Karan), VERIFIED (read on the vendor's own page today), REPORTED (third-party source only), INFERENCE, RECOMMENDATION. All hour figures are estimates of your supervised time, not measurements.
 
