@@ -2,7 +2,7 @@
 
 **Date:** 5 Nov 2026. **Commit audited:** `9a0a5cb` on `master`, plus one untracked file (`MILESTONE_2_PROGRESS.md`).
 
-**This is a record of the project before M2.** The data findings describe the old dataset, where D1 was P-17 and D4 was P-22. M2 changed the generator, so the current figures are in `README.md`.
+**This is a record of the project before M2.** The data findings describe the old dataset, where D1 was P-17 and D4 was P-22. M2 changed the generator, so the current figures are in `README.md`. The findings also refer to the development brief by its original filename. [Archived development brief](https://github.com/karan0559/gh/blob/cbf8afe0cbc62b6ef00504304f9b0bddb69fb715/CLAUDE.md)
 
 **Labels used here:**
 - **CONFIRMED** means stated by Incedo, as quoted by Karan in the brief. I have not seen Incedo's original document.

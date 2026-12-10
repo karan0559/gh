@@ -110,6 +110,8 @@ The local candidate passed 851 tests, Ruff lint and format checks, and mypy. All
 
 ### Repository cleanup
 
+On 10 Dec, the review branch retired the development brief. Use the README and this handoff for setup and submission. [Historical development brief](https://github.com/karan0559/gh/blob/cbf8afe0cbc62b6ef00504304f9b0bddb69fb715/CLAUDE.md)
+
 On 7 Dec, 24 historical redesign screenshots were removed from the current checkout. The original captures are available in the redesign commit, and the README still shows the workspace and evidence. [Historical screenshots](https://github.com/karan0559/gh/tree/36ff05ab3630e0c4da26b993674085535c416fcf/docs/screenshots/redesign)
 
 The 3 Dec cleanup removed files unused by the code, tests, CI, Docker build and current docs. Git history preserves the tracked files.
